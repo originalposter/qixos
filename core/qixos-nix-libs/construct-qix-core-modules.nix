@@ -17,11 +17,9 @@ let
       # The below script is the script ran on all template VMs when `qixos-rebuild` pings them to switch
       # to a new flake. The qrexec call ought to be made to root (this is controlled in dom0 policy).
       #
-      # qixos.LockFlakes re-locks flakes for `qixos-rebuild update` in the disposable a
-      # dom0 line redirects the call to. On every nube rather than behind an option,
-      # because the disposable is an ordinary nube's, and a call can reach it before its
-      # own switch has finished, while only the template root's services exist. Nothing
-      # reaches it without that dom0 line.
+      # qixos.LockFlakes is the disposable's side of `qixos-rebuild update`. On every nube,
+      # since a call reaches a disposable before its own switch has run, and nothing
+      # reaches it without a dom0 line.
       qixosSwitchPackage = pkgs.runCommand "qixos-switch-package" {} ''
         mkdir -p $out/etc/qubes-rpc
         ln -s ${pkgs.qixos-switch}/bin/qixos-switch $out/etc/qubes-rpc/qixos.Switch

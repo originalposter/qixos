@@ -1,23 +1,14 @@
 """qixos-rebuild update: re-lock the flakes config vaults serve from their working trees.
 
-The admin never fetches or evaluates an inner config, and this keeps that so. What it
-knows that nothing else does is the outer config, and so which flakes are in play. It
-hands each vault the dirs of one repo to re-lock over qixos.UpdateConfigVault. The vault
-holds the trees and has each flake re-locked in a disposable of its own over
-qixos.LockFlakes (lock_flakes.py says why one each), writing the locks into its worktree.
+The admin never fetches or evaluates an inner config. It asks each vault, over
+qixos.UpdateConfigVault, to re-lock the dirs of one repo, and the vault has each re-locked
+in a disposable (lock_flakes.py) and writes the locks into its worktree. The vault answers
+with its exit status only, the rule qixos.Switch follows, since what it writes came from
+the internet.
 
-Only a nube built from a vault's refs/qixos/live is re-locked. That ref is whatever is on
-disk in the vault, so a lock written into the worktree is what the next switch builds.
-A nube on a branch, a tag or a rev would never see it, and a nube anywhere else has its
-lock kept by whoever maintains it. Those are listed with the reason and left alone, as is
-a localFlake for now.
-
-Only each flake's own flake.lock. A flake it reaches by a relative path input, as op's
-nubes reach `users/op`, keeps the pins of its own lock.
-
-The vault answers with its exit status and nothing else, the same rule qixos.Switch
-follows: what it writes came from a disposable that fetched from the internet. What went
-wrong is in the vault's own log, whose path is announced before each call.
+Only a nube built from a vault's refs/qixos/live is re-locked, since that ref is the
+worktree as it is. Every other nube is listed with the reason and left alone. Only each
+flake's own flake.lock moves: a flake it reaches by a relative path input keeps its pins.
 """
 import logging
 import subprocess
@@ -33,17 +24,15 @@ __all__ = ["UpdateError", "plan", "update"]
 SERVICE = "qixos.UpdateConfigVault"
 LIVE_REF = "refs/qixos/live"
 
-# Where a vault keeps the log of its last update of a repo, under its user's home. The
-# vault writes it, which blueprints/config-vault in qixos-community does at this path, and
-# the admin cannot read it but says where it is.
+# Where a vault keeps the log of its last update of a repo. qixos-community's
+# blueprints/config-vault writes it here, and the admin only says where it is.
 UPDATE_LOG = "~/.local/state/qixos/update-{repo}.log"
 
 log = logging.getLogger("qixos.update")
 
 
 def _query(query: str) -> dict[str, str]:
-    # The first of a repeated key, as nix takes it, and `+` left as it is, as nix leaves
-    # it. parse_qs does neither, so a url could build one ref while this read another.
+    # The first of a repeated key, and `+` left as it is, both as nix reads a url.
     params: dict[str, str] = {}
     for part in query.split("&"):
         key, _, value = part.partition("=")
@@ -58,8 +47,7 @@ def _vault_flake(nube: VmConfigMixin) -> tuple[str, str, str] | str:
     assert nube.remote_flake is not None
 
     url = urlsplit(nube.remote_flake.url)
-    # The netloc and not .hostname, which lowercases, while qube names keep their case.
-    # Without a user or a port, neither of which the git client passes to qrexec.
+    # Not .hostname, which lowercases, while qube names keep their case.
     host = url.netloc.rpartition("@")[2].partition(":")[0]
     if url.scheme != "git+ssh" or not host.endswith(".qube"):
         return "not in a config vault, so its lock is kept wherever it lives"
@@ -71,10 +59,8 @@ def _vault_flake(nube: VmConfigMixin) -> tuple[str, str, str] | str:
         return (f"builds from {ref or 'the default branch'} in its vault, and a lock "
                 f"written into the vault's worktree reaches only {LIVE_REF}")
 
-    # Named the way qubes-git-client names it, basename(path, ".git"), so the lock is
-    # written into the repo a fetch of the same url reads.
+    # basename(path, ".git"), as qubes-git-client names the repo it fetches.
     repo = PurePosixPath(url.path).name.removesuffix(".git")
-    # Normalised here, so `x` and `x/` are one flake.
     return host.removesuffix(".qube"), repo, str(PurePosixPath(query.get("dir", ".")))
 
 
@@ -102,8 +88,7 @@ def plan(config: QixosConfig) -> tuple[dict[tuple[str, str], list[str]], list[tu
 
 def update(config: QixosConfig):
     jobs, skipped = plan(config)
-    # All of them before any vault is called, so a dir that is no dir fails the update
-    # before anything was re-locked rather than half way through.
+    # All validated before any vault is called, so a bad dir changes nothing.
     requests = {key: UpdateRequest(dirs=dirs) for key, dirs in jobs.items()}
 
     failed = []
