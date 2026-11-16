@@ -130,6 +130,8 @@ If you don't have write access to the repo containing the `flake.lock` then you 
 Once the `flake.lock` has been updated you pass the `--update` flag to `qixos-rebuild` for either `apply` or `switch`.
 This will update the generated `/var/qixos/template-flake/flake.lock` and `/var/qixos/appvm-flakes/<name>/flake.lock` to point at your updated flake.
 
+TODO: `qixos-rebuild update` now does the first step for flakes served from a config vault's `refs/qixos/live`. The CHANGELOG entry has its setup (a lock nube and two dom0 lines).
+
 
 ## Remote and local flakes
 Each `AppVms` attribute has a `localFlake` or `remoteFlake` field attribute. The former has a `path` attribute, the latter a `url` attribute and both have a `output` attribute.
