@@ -30,6 +30,16 @@ UPDATE_LOG = "~/.local/state/qixos/update-{repo}.log"
 
 log = logging.getLogger("qixos.update")
 
+type VaultName = str
+type RepoName = str
+type FlakeDir = str
+type NubeName = str
+type Reason = str
+# Per vault repo, the flake dirs to re-lock in it.
+type Jobs = dict[tuple[VaultName, RepoName], list[FlakeDir]]
+# The nubes left alone, each with why.
+type Skipped = list[tuple[NubeName, Reason]]
+
 
 def _query(query: str) -> dict[str, str]:
     # The first of a repeated key, and `+` left as it is, both as nix reads a url.
@@ -40,7 +50,7 @@ def _query(query: str) -> dict[str, str]:
     return params
 
 
-def _vault_flake(nube: VmConfigMixin) -> tuple[str, str, str] | str:
+def _vault_flake(nube: VmConfigMixin) -> tuple[VaultName, RepoName, FlakeDir] | Reason:
     """(vault, repo, dir) for a nube built from a vault's live ref, or why it is not."""
     if nube.local_flake is not None:
         return "a localFlake, which update does not re-lock yet"
@@ -64,7 +74,7 @@ def _vault_flake(nube: VmConfigMixin) -> tuple[str, str, str] | str:
     return host.removesuffix(".qube"), repo, str(PurePosixPath(query.get("dir", ".")))
 
 
-def plan(config: QixosConfig) -> tuple[dict[tuple[str, str], list[str]], list[tuple[str, str]]]:
+def plan(config: QixosConfig) -> tuple[Jobs, Skipped]:
     """Per (vault, repo), the dirs to re-lock, and the nubes left alone with the reason."""
     nubes = [
         nube
@@ -72,8 +82,8 @@ def plan(config: QixosConfig) -> tuple[dict[tuple[str, str], list[str]], list[tu
         for nube in [(name, cluster.template), *cluster.app_vms.items()]
     ] + list(config.standalone_nubes.items())
 
-    jobs: dict[tuple[str, str], list[str]] = {}
-    skipped = []
+    jobs: Jobs = {}
+    skipped: Skipped = []
     for name, nube in nubes:
         found = _vault_flake(nube)
         if isinstance(found, str):
