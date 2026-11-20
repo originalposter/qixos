@@ -19,7 +19,7 @@ from pydantic import ValidationError
 from qixos_rebuild.qrexec import lock_flakes
 from qixos_rebuild.qrexec.lock_flakes import (
     LockRequest, UpdateRequest, copy_capped, flake_state_in_tar, keep_safe, lock_dir,
-    lock_in_disposable, read_lock, write_lock,
+    lock_in_disposable, read_flake_lock, write_flake_lock,
 )
 
 LOCK = json.dumps({"nodes": {"root": {}}, "root": "root", "version": 7}).encode()
@@ -145,11 +145,11 @@ def test_the_lock_keeps_its_mode(tree, tar, disposable):
     frame(json.dumps({"nodes": "no"}).encode()),
 ])
 def test_an_answer_that_is_not_a_lock_is_refused(answer):
-    assert isinstance(read_lock(io.BytesIO(answer)), str)
+    assert isinstance(read_flake_lock(io.BytesIO(answer)), str)
 
 
 def test_a_lock_is_read_as_sent():
-    assert read_lock(io.BytesIO(frame(LOCK))) == LOCK
+    assert read_flake_lock(io.BytesIO(frame(LOCK))) == LOCK
 
 
 def test_a_dir_that_leads_out_of_the_tree_is_not_written(tmp_path):
@@ -161,7 +161,7 @@ def test_a_dir_that_leads_out_of_the_tree_is_not_written(tmp_path):
     inside.mkdir()
     (inside / "a").symlink_to(outside)
 
-    assert write_lock(inside, "a", LOCK, (None, None)) is not None
+    assert write_flake_lock(inside, "a", LOCK, (None, None)) is not None
     assert not (outside / "flake.lock").exists()
 
 

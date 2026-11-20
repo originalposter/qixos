@@ -3,9 +3,9 @@
 `nix flake update` fetches and parses every input a flake names, with the credentials of
 whatever runs it, so a parser or fetcher bug reached from any upstream runs code there. On
 the admin that would be the Admin API. It runs in a disposable started for the one call,
-which holds nothing and is destroyed afterwards, and its answer is untrusted: read_lock
-and write_lock below. One disposable per flake, so a lock is decided by nothing but that
-flake's own inputs.
+which holds nothing and is destroyed afterwards, and its answer is untrusted:
+read_flake_lock and write_flake_lock below. One disposable per flake, so a lock is decided
+by nothing but that flake's own inputs.
 
 The protocol, caller to disposable on stdin: one line of JSON, a LockRequest, then until
 EOF a tar of the tree. Back on stdout: `-` and a newline when it could not lock, or a line
@@ -46,12 +46,12 @@ SWITCH_DEADLINE = 5 * 60
 SWITCH_UNIT = "qixos-appvm-switch.service"
 
 
-def _inside_the_tree(d: str) -> str:
+def _inside_the_tree(flake_dir: str) -> str:
     # Joined to the caller's tree and to the disposable's, so it must stay inside both.
     # Normalised, so "./a", "a/" and "a" are one dir and "" is the root.
-    path = PurePosixPath(d)
-    if path.is_absolute() or ".." in path.parts or "\n" in d or "\0" in d:
-        raise ValueError(f"not a directory inside the tree: {d!r}")
+    path = PurePosixPath(flake_dir)
+    if path.is_absolute() or ".." in path.parts or "\n" in flake_dir or "\0" in flake_dir:
+        raise ValueError(f"not a directory inside the tree: {flake_dir!r}")
     return str(path)
 
 
@@ -84,17 +84,17 @@ def _wait_for_own_switch():
         time.sleep(1)
 
 
-def lock_dir(root: Path, d: str, out: BinaryIO) -> bool:
-    """Re-lock dir d of the tree at root, framing the lock onto out."""
-    print(f"re-locking {d}", file=sys.stderr, flush=True)
+def lock_dir(root: Path, flake_dir: str, out: BinaryIO) -> bool:
+    """Re-lock flake_dir of the tree at root, framing the lock onto out."""
+    print(f"re-locking {flake_dir}", file=sys.stderr, flush=True)
     # path:, so the tree needs no .git. stdout to fd 2, since this process's stdout is the
     # protocol.
     result = subprocess.run(
         ["nix", "--extra-experimental-features", "nix-command flakes",
-         "flake", "update", "--flake", f"path:{root}?dir={quote(d)}"],
+         "flake", "update", "--flake", f"path:{root}?dir={quote(flake_dir)}"],
         stdout=2,
     )
-    lock = root / d / "flake.lock"
+    lock = root / flake_dir / "flake.lock"
     if result.returncode == 0 and lock.is_file():
         data = lock.read_bytes()
         out.write(b"%d\n" % len(data) + data)
@@ -133,25 +133,25 @@ def serve():
 type FlakeState = tuple[bytes | None, bytes | None]
 
 
-def _flake_files(d: str) -> tuple[str, str]:
-    base = PurePosixPath(d)
+def _flake_files(flake_dir: str) -> tuple[str, str]:
+    base = PurePosixPath(flake_dir)
     return str(base / "flake.nix"), str(base / "flake.lock")
 
 
-def flake_state(into: Path, d: str) -> FlakeState:
+def flake_state(into: Path, flake_dir: str) -> FlakeState:
     """A dir's flake.nix and flake.lock in the worktree now, None for one that is missing."""
     def read(name):
         try:
             return (into / name).read_bytes()
         except OSError:
             return None
-    nix, lock = _flake_files(d)
+    nix, lock = _flake_files(flake_dir)
     return read(nix), read(lock)
 
 
-def flake_state_in_tar(tar: Path, d: str) -> FlakeState:
+def flake_state_in_tar(tar: Path, flake_dir: str) -> FlakeState:
     """A dir's flake.nix and flake.lock as the tar has them: the tree a lock is made from."""
-    wanted = dict.fromkeys(_flake_files(d))
+    wanted = dict.fromkeys(_flake_files(flake_dir))
     with tarfile.open(tar) as archive:
         for member in archive:
             # Normalised, so a tar made with `tar -C root .` matches git archive's names.
@@ -162,7 +162,7 @@ def flake_state_in_tar(tar: Path, d: str) -> FlakeState:
     return nix, lock
 
 
-def read_lock(stream: BinaryIO) -> bytes | str:
+def read_flake_lock(stream: BinaryIO) -> bytes | str:
     """The lock the disposable framed onto stream, or why there is none."""
     line = stream.readline(32)
     if line == b"-\n":
@@ -187,18 +187,19 @@ def read_lock(stream: BinaryIO) -> bytes | str:
     return data
 
 
-def write_lock(into: Path, d: str, data: bytes, before: FlakeState) -> str | None:
-    """Write data as d's flake.lock under into. None if written, else why not."""
+def write_flake_lock(into: Path, flake_dir: str, data: bytes, before: FlakeState) -> str | None:
+    """Write data as flake_dir's flake.lock under into. None if written, else why not."""
     into = into.resolve()
     # Resolved, so a symlink a pusher put in the worktree cannot lead the write out of it.
     # ponytail: checked once, then written by path, so a symlink swapped in between still
-    # could. Walking d with O_NOFOLLOW dir fds closes that if it ever looks reachable.
-    target = (into / d).resolve()
+    # could. Walking flake_dir with O_NOFOLLOW dir fds closes that if it ever looks
+    # reachable.
+    target = (into / flake_dir).resolve()
     if not target.is_relative_to(into) or not target.is_dir():
         return "it is not a directory inside the tree"
     # Changed since the tree was archived, by an edit or a push, so the lock is of a flake
     # that is no longer there and would overwrite the change.
-    if flake_state(into, d) != before:
+    if flake_state(into, flake_dir) != before:
         return "it changed in the worktree since the update began"
 
     # Renamed over the lock, so no reader sees half of one. Made in .git, where a live
@@ -241,13 +242,13 @@ def copy_capped(src: BinaryIO, dst: BinaryIO, cap: int):
                 dst.write(b"\n[the rest of this disposable's output was dropped]\n")
 
 
-def lock_in_disposable(tar: Path, d: str, into: Path, log: BinaryIO) -> str | None:
-    """Re-lock d of the tree in tar in a disposable, writing the lock under into.
+def lock_in_disposable(tar: Path, flake_dir: str, into: Path, log: BinaryIO) -> str | None:
+    """Re-lock flake_dir of the tree in tar in a disposable, writing the lock under into.
 
     None if it was written, else why not. Which disposable is dom0's choice: the call asks
     for `@dispvm` and the policy line redirects it to the lock nube.
     """
-    before = flake_state_in_tar(tar, d)
+    before = flake_state_in_tar(tar, flake_dir)
     # Escapes filtered, so the log is text for whoever reads it.
     proc = subprocess.Popen(
         ["qrexec-client-vm", "--filter-escape-chars-stderr", "@dispvm", f"{SERVICE}+"],
@@ -257,7 +258,7 @@ def lock_in_disposable(tar: Path, d: str, into: Path, log: BinaryIO) -> str | No
 
     def send():
         try:
-            proc.stdin.write(LockRequest(dir=d).model_dump_json().encode() + b"\n")
+            proc.stdin.write(LockRequest(dir=flake_dir).model_dump_json().encode() + b"\n")
             with open(tar, "rb") as f:
                 while chunk := f.read(65536):
                     proc.stdin.write(chunk)
@@ -278,7 +279,7 @@ def lock_in_disposable(tar: Path, d: str, into: Path, log: BinaryIO) -> str | No
     for t in [*threads, timer]:
         t.start()
     try:
-        answer = read_lock(proc.stdout)
+        answer = read_flake_lock(proc.stdout)
     finally:
         timer.cancel()
         # Waited on only a moment past its answer.
@@ -292,7 +293,7 @@ def lock_in_disposable(tar: Path, d: str, into: Path, log: BinaryIO) -> str | No
             t.join()
     if isinstance(answer, str):
         return answer
-    return write_lock(into, d, answer, before)
+    return write_flake_lock(into, flake_dir, answer, before)
 
 
 def update_locks_main():
@@ -312,11 +313,11 @@ def update_locks_main():
     request = UpdateRequest.model_validate_json(sys.stdin.buffer.read())
     log = sys.stderr.buffer
     failed = False
-    for d in request.dirs:
-        log.write(f"re-locking {d} in a disposable\n".encode())
+    for flake_dir in request.dirs:
+        log.write(f"re-locking {flake_dir} in a disposable\n".encode())
         log.flush()
-        reason = lock_in_disposable(args.tar, d, args.into, log)
+        reason = lock_in_disposable(args.tar, flake_dir, args.into, log)
         if reason is not None:
-            log.write(f"not re-locked: {d}: {reason}\n".encode())
+            log.write(f"not re-locked: {flake_dir}: {reason}\n".encode())
             failed = True
     sys.exit(1 if failed else 0)
