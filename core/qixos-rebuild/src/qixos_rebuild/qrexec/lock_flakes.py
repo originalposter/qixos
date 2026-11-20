@@ -190,10 +190,12 @@ def read_flake_lock(stream: BinaryIO) -> bytes | str:
 def write_flake_lock(into: Path, flake_dir: str, data: bytes, before: FlakeState) -> str | None:
     """Write data as flake_dir's flake.lock under into. None if written, else why not."""
     into = into.resolve()
-    # Resolved, so a symlink a pusher put in the worktree cannot lead the write out of it.
-    # ponytail: checked once, then written by path, so a symlink swapped in between still
-    # could. Walking flake_dir with O_NOFOLLOW dir fds closes that if it ever looks
-    # reachable.
+    # into comes from the vault and flake_dir from the admin, so neither is a pusher's. What
+    # under them is on disk is, symlinks included, so the dir is resolved and has to stay
+    # inside into.
+    # ponytail: checked once, then written by path, so a symlink a pusher swaps in between
+    # still could lead out. Walking flake_dir with O_NOFOLLOW dir fds closes that if it
+    # ever looks reachable.
     target = (into / flake_dir).resolve()
     if not target.is_relative_to(into) or not target.is_dir():
         return "it is not a directory inside the tree"
@@ -205,6 +207,8 @@ def write_flake_lock(into: Path, flake_dir: str, data: bytes, before: FlakeState
     # Renamed over the lock, so no reader sees half of one. Made in .git, where a live
     # snapshot cannot pick it up, and with O_EXCL, so no symlink is followed.
     lock = target / "flake.lock"
+    # The old lock's permissions carry over to the new one, and a lock that did not exist
+    # yet gets the 0644 nix would give it.
     try:
         mode = stat.S_IMODE(os.stat(lock).st_mode)
     except OSError:
@@ -297,9 +301,11 @@ def lock_in_disposable(tar: Path, flake_dir: str, into: Path, log: BinaryIO) -> 
 
 
 def update_locks_main():
-    """qixos-update-locks, which a config vault runs for qixos.UpdateConfigVault.
+    """qixos-update-locks: a program, not a qrexec service.
 
-    Logs to stderr, which the caller points at its log.
+    A config vault's qixos.UpdateConfigVault script runs it with the tar of its live
+    snapshot and its worktree as arguments, and passes on the admin's UpdateRequest as
+    stdin. Logs to stderr, which that script points at its log.
     """
     parser = argparse.ArgumentParser(
         prog="qixos-update-locks",

@@ -98,7 +98,8 @@ def plan(config: QixosConfig) -> tuple[Jobs, Skipped]:
 
 def update(config: QixosConfig):
     jobs, skipped = plan(config)
-    # All validated before any vault is called, so a bad dir changes nothing.
+    # Built before any vault is called, since building one is what validates its dirs
+    # (UpdateRequest refuses one outside the tree), so a bad dir changes nothing.
     requests = {key: UpdateRequest(dirs=dirs) for key, dirs in jobs.items()}
 
     failed = []
