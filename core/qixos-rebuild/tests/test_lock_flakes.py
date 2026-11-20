@@ -25,10 +25,6 @@ from qixos_rebuild.qrexec.lock_flakes import (
 LOCK = json.dumps({"nodes": {"root": {}}, "root": "root", "version": 7}).encode()
 
 
-def frame(data):
-    return b"%d\n" % len(data) + data
-
-
 @pytest.fixture
 def tree(tmp_path):
     root = tmp_path / "tree"
@@ -56,10 +52,11 @@ class Kept(io.BytesIO):
 
 
 class FakeDisposable:
-    def __init__(self, answer):
+    def __init__(self, answer, status):
         self.stdin = Kept()
         self.stdout = io.BytesIO(answer)
         self.stderr = io.BytesIO(b"nix says hello\n")
+        self.status = status
         self.args = None
 
     def __call__(self, args, **kwargs):
@@ -67,7 +64,7 @@ class FakeDisposable:
         return self
 
     def wait(self, timeout=None):
-        return 0
+        return self.status
 
     def kill(self):
         pass
@@ -75,15 +72,15 @@ class FakeDisposable:
 
 @pytest.fixture
 def disposable(monkeypatch):
-    def install(answer):
-        fake = FakeDisposable(answer)
+    def install(answer, status=0):
+        fake = FakeDisposable(answer, status)
         monkeypatch.setattr(subprocess, "Popen", fake)
         return fake
     return install
 
 
 def test_the_lock_lands_in_the_dir_it_was_asked_for(tree, tar, disposable):
-    fake = disposable(frame(LOCK))
+    fake = disposable(LOCK)
     log = io.BytesIO()
 
     reason = lock_in_disposable(tar, "b/c", tree, log)
@@ -101,7 +98,7 @@ def test_the_lock_lands_in_the_dir_it_was_asked_for(tree, tar, disposable):
 def test_a_dir_changed_since_the_tar_keeps_its_change(tree, tar, disposable):
     # Someone edited in the vault, or a push landed, after the tree was archived. The
     # lock is of the flake as it was, and writing it would lose the change.
-    disposable(frame(LOCK))
+    disposable(LOCK)
     (tree / "a/flake.lock").write_text("pushed meanwhile\n")
 
     reason = lock_in_disposable(tar, "a", tree, io.BytesIO())
@@ -117,7 +114,7 @@ def test_a_lock_that_cannot_be_written_leaves_nothing_behind(tree, tmp_path, dis
     path = tmp_path / "now.tar"
     with tarfile.open(path, "w") as archive:
         archive.add(tree, arcname=".")
-    disposable(frame(LOCK))
+    disposable(LOCK)
 
     reason = lock_in_disposable(path, "a", tree, io.BytesIO())
 
@@ -126,30 +123,37 @@ def test_a_lock_that_cannot_be_written_leaves_nothing_behind(tree, tmp_path, dis
     assert list((tree / ".git").iterdir()) == []
 
 
+def test_a_disposable_that_failed_writes_nothing_whatever_it_sent(tree, tar, disposable):
+    # The exit status is the disposable's yes or no, so a lock sent with a no is not one.
+    disposable(LOCK, status=1)
+
+    assert lock_in_disposable(tar, "a", tree, io.BytesIO()) is not None
+    assert (tree / "a/flake.lock").read_text() == "old\n"
+
+
 def test_the_lock_keeps_its_mode(tree, tar, disposable):
     os.chmod(tree / "a/flake.lock", 0o600)
-    disposable(frame(LOCK))
+    disposable(LOCK)
 
     assert lock_in_disposable(tar, "a", tree, io.BytesIO()) is None
     assert (tree / "a/flake.lock").stat().st_mode & 0o777 == 0o600
 
 
 @pytest.mark.parametrize("answer", [
-    b"-\n",
-    b"lots\n",
+    b"",
     # A whole and valid lock, padded past the cap, so only the cap refuses it.
-    frame(LOCK + b" " * (lock_flakes.MAX_LOCK_BYTES + 1 - len(LOCK))),
-    b"9\n" + LOCK[:5],
-    frame(b"not json"),
-    frame(b"\x1b]0;owned\x07"),
-    frame(json.dumps({"nodes": "no"}).encode()),
+    LOCK + b" " * (lock_flakes.MAX_LOCK_BYTES + 1 - len(LOCK)),
+    LOCK[:5],
+    b"not json",
+    b"\x1b]0;owned\x07",
+    json.dumps({"nodes": "no"}).encode(),
 ])
 def test_an_answer_that_is_not_a_lock_is_refused(answer):
     assert isinstance(read_flake_lock(io.BytesIO(answer)), str)
 
 
 def test_a_lock_is_read_as_sent():
-    assert read_flake_lock(io.BytesIO(frame(LOCK))) == LOCK
+    assert read_flake_lock(io.BytesIO(LOCK)) == LOCK
 
 
 def test_a_dir_that_leads_out_of_the_tree_is_not_written(tmp_path):
@@ -217,8 +221,8 @@ def test_an_unsafe_member_is_left_out_rather_than_failing_the_tree(tmp_path):
     assert not (tmp_path / "result").is_symlink()
 
 
-@pytest.mark.parametrize("nix_succeeds, framed", [(True, b"6\nlocked"), (False, b"-\n")])
-def test_the_disposable_relocks_the_dir_and_frames_what_it_wrote(tmp_path, monkeypatch, nix_succeeds, framed):
+@pytest.mark.parametrize("nix_succeeds, sent", [(True, b"locked"), (False, b"")])
+def test_the_disposable_relocks_the_dir_and_sends_what_it_wrote(tmp_path, monkeypatch, nix_succeeds, sent):
     (tmp_path / "good").mkdir()
     commands = []
 
@@ -232,5 +236,5 @@ def test_the_disposable_relocks_the_dir_and_frames_what_it_wrote(tmp_path, monke
     out = io.BytesIO()
 
     assert lock_dir(tmp_path, "good", out) is nix_succeeds
-    assert out.getvalue() == framed
+    assert out.getvalue() == sent
     assert commands[0][-2:] == ["--flake", f"path:{tmp_path}?dir=good"]

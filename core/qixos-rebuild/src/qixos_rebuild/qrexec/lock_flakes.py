@@ -8,9 +8,9 @@ read_flake_lock and write_flake_lock below. One disposable per flake, so a lock 
 by nothing but that flake's own inputs.
 
 The protocol, caller to disposable on stdin: one line of JSON, a LockRequest, then until
-EOF a tar of the tree. Back on stdout: `-` and a newline when it could not lock, or a line
-holding a byte count and then that many bytes of flake.lock. nix's output goes to stderr,
-which the caller keeps as the log.
+EOF a tar of the tree. Back: exit status 0 with the new flake.lock as the whole of stdout,
+or any other status when it could not lock the flake. nix's output goes to stderr, which
+the caller keeps as the log.
 """
 import argparse
 import contextlib
@@ -85,7 +85,7 @@ def _wait_for_own_switch():
 
 
 def lock_dir(root: Path, flake_dir: str, out: BinaryIO) -> bool:
-    """Re-lock flake_dir of the tree at root, framing the lock onto out."""
+    """Re-lock flake_dir of the tree at root, writing the lock to out. True if it did."""
     print(f"re-locking {flake_dir}", file=sys.stderr, flush=True)
     # path:, so the tree needs no .git. stdout to fd 2, since this process's stdout is the
     # protocol.
@@ -95,14 +95,11 @@ def lock_dir(root: Path, flake_dir: str, out: BinaryIO) -> bool:
         stdout=2,
     )
     lock = root / flake_dir / "flake.lock"
-    if result.returncode == 0 and lock.is_file():
-        data = lock.read_bytes()
-        out.write(b"%d\n" % len(data) + data)
-        out.flush()
-        return True
-    out.write(b"-\n")
+    if result.returncode != 0 or not lock.is_file():
+        return False
+    out.write(lock.read_bytes())
     out.flush()
-    return False
+    return True
 
 
 def keep_safe(member: tarfile.TarInfo, path: str) -> tarfile.TarInfo | None:
@@ -163,19 +160,12 @@ def flake_state_in_tar(tar: Path, flake_dir: str) -> FlakeState:
 
 
 def read_flake_lock(stream: BinaryIO) -> bytes | str:
-    """The lock the disposable framed onto stream, or why there is none."""
-    line = stream.readline(32)
-    if line == b"-\n":
-        return "the disposable could not lock it"
-    try:
-        size = int(line)
-    except ValueError:
-        return "the disposable's answer was not framed as a lock"
-    if not 0 <= size <= MAX_LOCK_BYTES:
-        return f"the disposable's answer was {size} bytes"
-    data = stream.read(size)
-    if len(data) != size:
-        return "the disposable's answer was cut short"
+    """The lock the disposable sent on stream, or why it is not one."""
+    # One byte past the cap, so an answer too large to be a lock is told apart from one at
+    # the cap without being read into memory whole.
+    data = stream.read(MAX_LOCK_BYTES + 1)
+    if len(data) > MAX_LOCK_BYTES:
+        return f"the disposable's answer was over {MAX_LOCK_BYTES} bytes"
     # JSON shaped like a lock, so neither garbage nor terminal escapes land in the worktree
     # as a lock every template fetching the live ref then chokes on.
     try:
@@ -289,12 +279,16 @@ def lock_in_disposable(tar: Path, flake_dir: str, into: Path, log: BinaryIO) -> 
         # Waited on only a moment past its answer.
         proc.stdout.close()
         try:
-            proc.wait(timeout=60)
+            status = proc.wait(timeout=60)
         except subprocess.TimeoutExpired:
             proc.kill()
-            proc.wait()
+            status = proc.wait()
         for t in threads:
             t.join()
+    # The status first: a disposable that failed sends nothing, which is no lock either,
+    # and the status is the reason.
+    if status != 0:
+        return f"the disposable could not lock it, exit status {status}"
     if isinstance(answer, str):
         return answer
     return write_flake_lock(into, flake_dir, answer, before)
