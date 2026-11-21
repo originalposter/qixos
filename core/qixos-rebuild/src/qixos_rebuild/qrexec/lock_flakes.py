@@ -178,13 +178,13 @@ def read_flake_lock(stream: BinaryIO) -> bytes | str:
     return data
 
 
-def _open_flake_dir(into: Path, flake_dir: str) -> int:
-    """A descriptor for flake_dir under into, opened one directory at a time.
+def _open_flake_dir(worktree: Path, flake_dir: str) -> int:
+    """A descriptor for flake_dir under worktree, opened one directory at a time.
 
     O_NOFOLLOW on each, so a symlink anywhere along flake_dir is refused, and whatever is
     done next is done to this descriptor, not to a path that could change in between.
     """
-    fd = os.open(into, os.O_RDONLY | os.O_DIRECTORY)
+    fd = os.open(worktree, os.O_RDONLY | os.O_DIRECTORY)
     try:
         for part in PurePosixPath(flake_dir).parts:
             parent, fd = fd, os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
@@ -203,13 +203,14 @@ def _read_at(dir_fd: int, name: str) -> bytes | None:
         return None
 
 
-def write_flake_lock(into: Path, flake_dir: str, data: bytes, before: FlakeState) -> str | None:
-    """Write data as flake_dir's flake.lock under into. None if written, else why not."""
-    # The two paths are trusted: into is the vault's and flake_dir the admin's. The files
-    # and directories in the worktree are not, since a push writes them, so a pusher can
-    # make any directory along flake_dir a symlink.
+def write_flake_lock(worktree: Path, flake_dir: str, data: bytes, before: FlakeState) -> str | None:
+    """Write data as flake_dir's flake.lock under worktree. None if written, else why not.
+    """
+    # The two paths are trusted: worktree is the vault's and flake_dir the admin's. The
+    # files and directories in the worktree are not, since a push writes them, so a pusher
+    # can make any directory along flake_dir a symlink.
     try:
-        dir_fd = _open_flake_dir(into, flake_dir)
+        dir_fd = _open_flake_dir(worktree, flake_dir)
     except OSError:
         return "it is not a directory inside the tree, reached without a symlink"
     try:
@@ -229,7 +230,7 @@ def write_flake_lock(into: Path, flake_dir: str, data: bytes, before: FlakeState
         # Renamed over the lock, so no reader sees half of one. Made in .git, where a live
         # snapshot cannot pick it up, and with O_EXCL, so no existing name is followed.
         try:
-            tmp_dir = os.open(into / ".git", os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+            tmp_dir = os.open(worktree / ".git", os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
         except OSError:
             tmp_dir = os.dup(dir_fd)
         tmp = f"flake.lock.{os.urandom(8).hex()}"
@@ -265,8 +266,8 @@ def copy_capped(src: BinaryIO, dst: BinaryIO, cap: int):
                 dst.write(b"\n[the rest of this disposable's output was dropped]\n")
 
 
-def lock_in_disposable(tar: Path, flake_dir: str, into: Path, log: BinaryIO) -> str | None:
-    """Re-lock flake_dir of the tree in tar in a disposable, writing the lock under into.
+def lock_in_disposable(tar: Path, flake_dir: str, worktree: Path, log: BinaryIO) -> str | None:
+    """Re-lock flake_dir of the tree in tar in a disposable, writing the lock in worktree.
 
     None if it was written, else why not. Which disposable is dom0's choice: the call asks
     for `@dispvm` and the policy line redirects it to the lock nube.
@@ -320,7 +321,7 @@ def lock_in_disposable(tar: Path, flake_dir: str, into: Path, log: BinaryIO) -> 
         return f"the disposable could not lock it, exit status {status}"
     if isinstance(answer, str):
         return answer
-    return write_flake_lock(into, flake_dir, answer, before)
+    return write_flake_lock(worktree, flake_dir, answer, before)
 
 
 def update_locks_main():
@@ -336,7 +337,7 @@ def update_locks_main():
         "the dirs as an UpdateRequest on stdin.",
     )
     parser.add_argument("tar", type=Path, help="a tar of the tree")
-    parser.add_argument("into", type=Path, help="the tree to write each lock into")
+    parser.add_argument("worktree", type=Path, help="the tree to write each lock into")
     args = parser.parse_args()
 
     request = UpdateRequest.model_validate_json(sys.stdin.buffer.read())
@@ -345,7 +346,7 @@ def update_locks_main():
     for flake_dir in request.dirs:
         log.write(f"re-locking {flake_dir} in a disposable\n".encode())
         log.flush()
-        reason = lock_in_disposable(args.tar, flake_dir, args.into, log)
+        reason = lock_in_disposable(args.tar, flake_dir, args.worktree, log)
         if reason is not None:
             log.write(f"not re-locked: {flake_dir}: {reason}\n".encode())
             failed = True
