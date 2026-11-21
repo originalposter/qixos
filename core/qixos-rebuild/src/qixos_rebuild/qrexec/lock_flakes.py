@@ -8,7 +8,7 @@ What `qixos-rebuild update` relies on, and where each is held:
 
 1. Only a disposable runs nix on an inner config: it holds nothing and is destroyed after
    the one call. The admin only names flakes, and the vault only passes trees and reads
-   answers.
+   flake.lock answers.
 2. One flake per disposable, so a lock is decided by nothing but that flake's own inputs.
 3. The admin hears only a vault's exit status (update.py).
 4. A disposable's answer is data: under MAX_LOCK_BYTES and JSON shaped like a lock, or
