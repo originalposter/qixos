@@ -7,10 +7,11 @@ the admin that would be the Admin API.
 What `qixos-rebuild update` relies on, and where each is held:
 
 1. Only a disposable runs nix on an inner config: it holds nothing and is destroyed after
-   the one call. The admin only names flakes, and the vault only passes trees and reads
+   the one call. The admin (for localFlakes) and the vault only pass trees and read
    flake.lock answers.
 2. One flake per disposable, so a lock is decided by nothing but that flake's own inputs.
-3. The admin hears only a vault's exit status (update.py).
+3. The admin hears only a vault's exit status (update.py). A disposable's answer it reads
+   itself, through 4 to 6.
 4. A disposable's answer is data: under MAX_LOCK_BYTES and JSON shaped like a lock, or
    refused (read_flake_lock). Its log is escape-filtered and capped (lock_in_disposable).
 5. A lock is written only as flake.lock in flake_dir under the worktree, through no
@@ -324,6 +325,21 @@ def lock_in_disposable(tar: Path, flake_dir: str, worktree: Path, log: BinaryIO)
     return write_flake_lock(worktree, flake_dir, answer, before)
 
 
+def relock(tar: Path, dirs: list[str], worktree: Path, log: BinaryIO) -> list[str]:
+    """Re-lock each dir of the tree in tar, a disposable each, writing the locks into
+    worktree. Returns the dirs left as they were, each with its reason in the log."""
+    failed = []
+    for flake_dir in dirs:
+        log.write(f"re-locking {flake_dir} in a disposable\n".encode())
+        log.flush()
+        reason = lock_in_disposable(tar, flake_dir, worktree, log)
+        if reason is not None:
+            log.write(f"not re-locked: {flake_dir}: {reason}\n".encode())
+            log.flush()
+            failed.append(flake_dir)
+    return failed
+
+
 def update_locks_main():
     """qixos-update-locks: a program, not a qrexec service.
 
@@ -341,13 +357,5 @@ def update_locks_main():
     args = parser.parse_args()
 
     request = UpdateRequest.model_validate_json(sys.stdin.buffer.read())
-    log = sys.stderr.buffer
-    failed = False
-    for flake_dir in request.dirs:
-        log.write(f"re-locking {flake_dir} in a disposable\n".encode())
-        log.flush()
-        reason = lock_in_disposable(args.tar, flake_dir, args.worktree, log)
-        if reason is not None:
-            log.write(f"not re-locked: {flake_dir}: {reason}\n".encode())
-            failed = True
+    failed = relock(args.tar, request.dirs, args.worktree, sys.stderr.buffer)
     sys.exit(1 if failed else 0)

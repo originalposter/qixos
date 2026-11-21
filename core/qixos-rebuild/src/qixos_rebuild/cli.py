@@ -6,7 +6,7 @@ from pydantic import ValidationError
 import qubesadmin
 from .config import eval_config
 from .apply import apply
-from .switch import switch_templates
+from .switch import switch_templates, _flake_argument_to_qixos_config_dir
 from .update import update
 from .errors import ConfigError, DuplicateVmName, NixError, NoBaseTemplateError, NoDispVmTemplateError, NoNetVmError, QixosSwitchError, QubesError, RenameError, LocalFlakeError, UpdateError
 from .qrexec.protocol import OomKillerError, SinceLast
@@ -41,7 +41,7 @@ def cmd_switch(args, app):
 
 def cmd_update(args, app):
     log.info("update")
-    update(eval_config(args.flake))
+    update(eval_config(args.flake), _flake_argument_to_qixos_config_dir(args.flake))
 
 
 def cmd_diff(args, app):
@@ -147,7 +147,7 @@ def main():
 
     p_update = sub.add_parser(
         "update",
-        help="Re-lock the flakes config vaults serve from refs/qixos/live",
+        help="Re-lock localFlakes and the flakes config vaults serve from refs/qixos/live",
     )
     p_update.set_defaults(func=cmd_update)
 

@@ -1,23 +1,27 @@
-"""qixos-rebuild update: re-lock the flakes config vaults serve from their working trees.
+"""qixos-rebuild update: re-lock the flakes built from a working tree qixos can reach.
 
-The admin never fetches or evaluates an inner config. It asks each vault, over
-qixos.UpdateConfigVault, to re-lock the dirs of one repo, and the vault has each re-locked
-in a disposable (lock_flakes.py) and writes the locks into its worktree. The vault answers
-with its exit status only, the rule qixos.Switch follows, since what it writes came from
-the internet.
+That is a localFlake, whose tree is on the admin, and a nube built from a config vault's
+refs/qixos/live, which is the vault's worktree as it is. Every other nube is listed with
+the reason and left alone. Only each flake's own flake.lock moves: a flake it reaches by a
+relative path input keeps its pins.
 
-Only a nube built from a vault's refs/qixos/live is re-locked, since that ref is the
-worktree as it is. Every other nube is listed with the reason and left alone. Only each
-flake's own flake.lock moves: a flake it reaches by a relative path input keeps its pins.
+The admin never fetches or evaluates an inner config. A localFlake's tree it sends to
+disposables itself (lock_flakes.py) and writes the locks into its checkout. A vault it
+asks over qixos.UpdateConfigVault to do the same with the dirs of one repo, and hears
+only its exit status, the rule qixos.Switch follows.
 """
 import logging
+import os
 import subprocess
-from pathlib import PurePosixPath
+import sys
+from pathlib import Path, PurePosixPath
+from typing import NamedTuple
 from urllib.parse import unquote, urlsplit
 
 from .config import QixosConfig, VmConfigMixin
 from .errors import UpdateError
-from .qrexec.lock_flakes import UpdateRequest
+from .qrexec.lock_flakes import UpdateRequest, relock
+from .switch import local_flake_path_and_root, tar
 
 __all__ = ["UpdateError", "plan", "update"]
 
@@ -37,8 +41,16 @@ type NubeName = str
 type Reason = str
 # Per vault repo, the flake dirs to re-lock in it.
 type Jobs = dict[tuple[VaultName, RepoName], list[FlakeDir]]
+# Per tree on the admin that localFlakes are shipped from, the flake dirs in it.
+type LocalJobs = dict[Path, list[FlakeDir]]
 # The nubes left alone, each with why.
 type Skipped = list[tuple[NubeName, Reason]]
+
+
+class Plan(NamedTuple):
+    vaults: Jobs
+    local: LocalJobs
+    skipped: Skipped
 
 
 def _query(query: str) -> dict[str, str]:
@@ -52,8 +64,6 @@ def _query(query: str) -> dict[str, str]:
 
 def _vault_flake(nube: VmConfigMixin) -> tuple[VaultName, RepoName, FlakeDir] | Reason:
     """(vault, repo, dir) for a nube built from a vault's live ref, or why it is not."""
-    if nube.local_flake is not None:
-        return "a localFlake, which update does not re-lock yet"
     assert nube.remote_flake is not None
 
     url = urlsplit(nube.remote_flake.url)
@@ -74,35 +84,57 @@ def _vault_flake(nube: VmConfigMixin) -> tuple[VaultName, RepoName, FlakeDir] | 
     return host.removesuffix(".qube"), repo, str(PurePosixPath(query.get("dir", ".")))
 
 
-def plan(config: QixosConfig) -> tuple[Jobs, Skipped]:
-    """Per (vault, repo), the dirs to re-lock, and the nubes left alone with the reason."""
+def _add(dirs: list[FlakeDir], flake_dir: FlakeDir):
+    if flake_dir not in dirs:
+        dirs.append(flake_dir)
+
+
+def plan(config: QixosConfig, qixos_config_dir: Path) -> Plan:
+    """The dirs to re-lock, per vault repo and per local tree, and the nubes left alone.
+
+    qixos_config_dir is the outer config's directory, which relative localFlake paths
+    resolve against, as they do for the switch.
+    """
     nubes = [
         nube
         for name, cluster in config.nube_clusters.items()
         for nube in [(name, cluster.template), *cluster.app_vms.items()]
     ] + list(config.standalone_nubes.items())
 
-    jobs: Jobs = {}
-    skipped: Skipped = []
+    result = Plan({}, {}, [])
     for name, nube in nubes:
+        if nube.local_flake is not None:
+            # The tree the switch ships, so the lock is made from and written into what
+            # the template builds.
+            flake_path, root = local_flake_path_and_root(nube.local_flake, qixos_config_dir)
+            _add(result.local.setdefault(root, []), str(PurePosixPath(flake_path)))
+            continue
         found = _vault_flake(nube)
         if isinstance(found, str):
-            skipped.append((name, found))
+            result.skipped.append((name, found))
             continue
-        vault, repo, d = found
-        dirs = jobs.setdefault((vault, repo), [])
-        if d not in dirs:
-            dirs.append(d)
-    return jobs, skipped
+        vault, repo, flake_dir = found
+        _add(result.vaults.setdefault((vault, repo), []), flake_dir)
+    return result
 
 
-def update(config: QixosConfig):
-    jobs, skipped = plan(config)
-    # Built before any vault is called, since building one is what validates its dirs
+def update(config: QixosConfig, qixos_config_dir: Path):
+    jobs, local_jobs, skipped = plan(config, qixos_config_dir)
+    # Built before any lock is changed, since building one is what validates its dirs
     # (UpdateRequest refuses one outside the tree), so a bad dir changes nothing.
     requests = {key: UpdateRequest(dirs=dirs) for key, dirs in jobs.items()}
+    local_requests = {root: UpdateRequest(dirs=dirs) for root, dirs in local_jobs.items()}
 
     failed = []
+    for root, request in local_requests.items():
+        log.info("re-locking %s, a disposable per flake", root)
+        archive = tar(root)
+        try:
+            for flake_dir in relock(archive, request.dirs, root, sys.stderr.buffer):
+                failed.append(f"{flake_dir} in {root}")
+        finally:
+            os.unlink(archive)
+
     for (vault, repo), request in requests.items():
         log_path = UPDATE_LOG.format(repo=repo)
         log.info("re-locking %s in [%s], a disposable per flake", repo, vault)
