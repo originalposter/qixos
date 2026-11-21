@@ -135,17 +135,6 @@ def _flake_files(flake_dir: str) -> tuple[str, str]:
     return str(base / "flake.nix"), str(base / "flake.lock")
 
 
-def flake_state(into: Path, flake_dir: str) -> FlakeState:
-    """A dir's flake.nix and flake.lock in the worktree now, None for one that is missing."""
-    def read(name):
-        try:
-            return (into / name).read_bytes()
-        except OSError:
-            return None
-    nix, lock = _flake_files(flake_dir)
-    return read(nix), read(lock)
-
-
 def flake_state_in_tar(tar: Path, flake_dir: str) -> FlakeState:
     """A dir's flake.nix and flake.lock as the tar has them: the tree a lock is made from."""
     wanted = dict.fromkeys(_flake_files(flake_dir))
@@ -177,46 +166,73 @@ def read_flake_lock(stream: BinaryIO) -> bytes | str:
     return data
 
 
+def _open_flake_dir(into: Path, flake_dir: str) -> int:
+    """A descriptor for flake_dir under into, opened one directory at a time.
+
+    O_NOFOLLOW on each, so a symlink anywhere along flake_dir is refused, and whatever is
+    done next is done to this descriptor, not to a path that could change in between.
+    """
+    fd = os.open(into, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        for part in PurePosixPath(flake_dir).parts:
+            parent, fd = fd, os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
+            os.close(parent)
+    except OSError:
+        os.close(fd)
+        raise
+    return fd
+
+
+def _read_at(dir_fd: int, name: str) -> bytes | None:
+    try:
+        with os.fdopen(os.open(name, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=dir_fd), "rb") as f:
+            return f.read()
+    except OSError:
+        return None
+
+
 def write_flake_lock(into: Path, flake_dir: str, data: bytes, before: FlakeState) -> str | None:
     """Write data as flake_dir's flake.lock under into. None if written, else why not."""
-    into = into.resolve()
-    # into comes from the vault and flake_dir from the admin, so neither is a pusher's. What
-    # under them is on disk is, symlinks included, so the dir is resolved and has to stay
-    # inside into.
-    # ponytail: checked once, then written by path, so a symlink a pusher swaps in between
-    # still could lead out. Walking flake_dir with O_NOFOLLOW dir fds closes that if it
-    # ever looks reachable.
-    target = (into / flake_dir).resolve()
-    if not target.is_relative_to(into) or not target.is_dir():
-        return "it is not a directory inside the tree"
-    # Changed since the tree was archived, by an edit or a push, so the lock is of a flake
-    # that is no longer there and would overwrite the change.
-    if flake_state(into, flake_dir) != before:
-        return "it changed in the worktree since the update began"
-
-    # Renamed over the lock, so no reader sees half of one. Made in .git, where a live
-    # snapshot cannot pick it up, and with O_EXCL, so no symlink is followed.
-    lock = target / "flake.lock"
-    # The old lock's permissions carry over to the new one, and a lock that did not exist
-    # yet gets the 0644 nix would give it.
+    # into comes from the vault and flake_dir from the admin, so neither is a pusher's, but
+    # what is on disk under them is, symlinks included.
     try:
-        mode = stat.S_IMODE(os.stat(lock).st_mode)
+        dir_fd = _open_flake_dir(into, flake_dir)
     except OSError:
-        mode = 0o644
-    git = into / ".git"
+        return "it is not a directory inside the tree, reached without a symlink"
     try:
-        fd, tmp = tempfile.mkstemp(dir=git if git.is_dir() else target, prefix="flake.lock.")
-    except OSError as e:
-        return f"could not write it: {e}"
-    try:
-        with os.fdopen(fd, "wb") as f:
-            os.fchmod(f.fileno(), mode)
-            f.write(data)
-        os.replace(tmp, lock)
-    except OSError as e:
-        with contextlib.suppress(OSError):
-            os.unlink(tmp)
-        return f"could not write it: {e}"
+        # Changed since the tree was archived, by an edit or a push, so the lock is of a
+        # flake that is no longer there and would overwrite the change.
+        if (_read_at(dir_fd, "flake.nix"), _read_at(dir_fd, "flake.lock")) != before:
+            return "it changed in the worktree since the update began"
+
+        # The old lock's permissions carry over to the new one, and a lock that did not
+        # exist yet gets the 0644 nix would give it.
+        try:
+            old = os.stat("flake.lock", dir_fd=dir_fd, follow_symlinks=False)
+            mode = stat.S_IMODE(old.st_mode) if stat.S_ISREG(old.st_mode) else 0o644
+        except OSError:
+            mode = 0o644
+
+        # Renamed over the lock, so no reader sees half of one. Made in .git, where a live
+        # snapshot cannot pick it up, and with O_EXCL, so no existing name is followed.
+        try:
+            tmp_dir = os.open(into / ".git", os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        except OSError:
+            tmp_dir = os.dup(dir_fd)
+        tmp = f"flake.lock.{os.urandom(8).hex()}"
+        try:
+            with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600, dir_fd=tmp_dir), "wb") as f:
+                os.fchmod(f.fileno(), mode)
+                f.write(data)
+            os.replace(tmp, "flake.lock", src_dir_fd=tmp_dir, dst_dir_fd=dir_fd)
+        except OSError as e:
+            with contextlib.suppress(OSError):
+                os.unlink(tmp, dir_fd=tmp_dir)
+            return f"could not write it: {e}"
+        finally:
+            os.close(tmp_dir)
+    finally:
+        os.close(dir_fd)
     return None
 
 
