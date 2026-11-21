@@ -1,9 +1,9 @@
-"""qixos-rebuild update re-locks only what a config vault serves from its working tree.
+"""qixos-rebuild update re-locks what is built from a working tree it can reach.
 
-A nube built from a vault's refs/qixos/live builds whatever is on disk there, so a lock
-written into the vault's worktree is what its next switch uses. Anything else would not
-see that lock: a branch, a tag or a rev in a vault, a forge, a localFlake. Those are listed
-with the reason and left alone.
+That is a localFlake, whose tree is on the admin, and a nube built from a config vault's
+refs/qixos/live, which is whatever is on disk in the vault. A lock written into either
+tree is what the next switch uses. Anything else would not see it: a branch, a tag or a
+rev in a vault, a forge. Those are listed with the reason and left alone.
 
 The admin learns nothing from a vault but its exit status, the rule qixos.Switch follows
 too. What a vault writes came from a disposable that fetched from the internet, and the
@@ -11,14 +11,21 @@ admin holds the Admin API.
 """
 import json
 import subprocess
+import tarfile
+
+from pathlib import Path
 
 import pytest
 from pydantic import ValidationError
 
 from qixos_rebuild.config import QixosConfig
+from qixos_rebuild import update as update_module
 from qixos_rebuild.update import UpdateError, plan, update
 
 LIVE = "ref=refs/qixos/live"
+
+# Where relative localFlake paths would resolve. No test of vault flakes reaches it.
+HERE = Path(".")
 
 
 def nube(url):
@@ -39,7 +46,7 @@ def config(clusters=None, standalones=None):
 
 
 def test_each_live_flake_is_relocked_once():
-    jobs, skipped = plan(config(
+    p = plan(config(
         clusters={
             "a-template": {
                 "template": nube(f"git+ssh://vault.qube/nubes?{LIVE}&dir=t"),
@@ -54,21 +61,21 @@ def test_each_live_flake_is_relocked_once():
             },
         },
         standalones={"s": nube(f"git+ssh://vault.qube/nubes?{LIVE}&dir=z")},
-    ))
+    ), HERE)
 
-    assert jobs == {("vault", "nubes"): ["t", "x", "z"]}
-    assert [name for name, _ in skipped] == ["b-template"]
+    assert p.vaults == {("vault", "nubes"): ["t", "x", "z"]}
+    assert [name for name, _ in p.skipped] == ["b-template"]
 
 
 def test_the_repo_is_named_the_way_the_git_client_names_it():
     # qubes-git-client asks the vault for basename(path, ".git"), so a lock has to be
     # written into the repo a fetch of the same url reads.
-    jobs, _ = plan(config(standalones={
+    p = plan(config(standalones={
         "s": nube(f"git+ssh://vault.qube/nubes.git?{LIVE}&dir=a/b"),
         "r": nube(f"git+ssh://vault.qube/other?{LIVE}"),
-    }))
+    }), HERE)
 
-    assert jobs == {("vault", "nubes"): ["a/b"], ("vault", "other"): ["."]}
+    assert p.vaults == {("vault", "nubes"): ["a/b"], ("vault", "other"): ["."]}
 
 
 @pytest.mark.parametrize("url", [
@@ -83,17 +90,62 @@ def test_the_repo_is_named_the_way_the_git_client_names_it():
     "github:example/nubes",
 ])
 def test_nothing_but_a_live_vault_flake_is_relocked(url):
-    jobs, skipped = plan(config(standalones={"s": nube(url)}))
+    p = plan(config(standalones={"s": nube(url)}), HERE)
 
-    assert jobs == {}
-    assert [name for name, _ in skipped] == ["s"]
+    assert p.vaults == {}
+    assert [name for name, _ in p.skipped] == ["s"]
 
 
-def test_a_local_flake_is_listed_and_left_alone():
-    jobs, skipped = plan(config(standalones={"s": local_nube("nubes/s")}))
+@pytest.fixture
+def repo(tmp_path):
+    """A git checkout holding two local flakes, the outer config's dir among them."""
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    for d in ("nubes/a", "nubes/b"):
+        (tmp_path / d).mkdir(parents=True)
+        (tmp_path / d / "flake.nix").write_text("{}\n")
+    (tmp_path / "outer").mkdir()
+    return tmp_path
 
-    assert jobs == {}
-    assert [name for name, _ in skipped] == ["s"]
+
+def test_local_flakes_are_grouped_by_the_tree_they_are_shipped_from(repo):
+    # The switch ships a localFlake's whole git root, so that is the tree its lock is made
+    # from and written into, and dirs are relative to it.
+    p = plan(config(standalones={
+        "s-a": local_nube("nubes/a"),
+        "s-a-again": local_nube("nubes/a/"),
+        "s-b": local_nube(str(repo / "nubes/b")),
+    }), repo / "outer")
+
+    assert p.local == {repo.resolve(): ["nubes/a", "nubes/b"]}
+    assert p.skipped == []
+
+
+def test_local_flakes_are_relocked_from_a_tar_of_their_tree(repo, monkeypatch):
+    seen = {}
+
+    def fake_relock(tar, dirs, worktree, log):
+        with tarfile.open(tar) as archive:
+            seen["names"] = archive.getnames()
+        seen["dirs"], seen["worktree"], seen["tar"] = dirs, worktree, tar
+        return []
+
+    monkeypatch.setattr(update_module, "relock", fake_relock)
+
+    update(config(standalones={"s-a": local_nube("nubes/a")}), repo / "outer")
+
+    assert seen["dirs"] == ["nubes/a"]
+    assert seen["worktree"] == repo.resolve()
+    assert "./nubes/a/flake.nix" in seen["names"]
+    assert not Path(seen["tar"]).exists(), "the tar of the tree is left behind"
+
+
+def test_a_local_flake_not_relocked_fails_the_update(repo, monkeypatch):
+    monkeypatch.setattr(update_module, "relock", lambda tar, dirs, worktree, log: ["nubes/a"])
+
+    with pytest.raises(UpdateError) as raised:
+        update(config(standalones={"s-a": local_nube("nubes/a")}), repo / "outer")
+
+    assert "nubes/a" in str(raised.value)
 
 
 class FakeRun:
@@ -116,7 +168,7 @@ def test_a_vault_is_told_which_dirs_and_answers_only_with_its_status(monkeypatch
     fake = FakeRun([0])
     monkeypatch.setattr(subprocess, "run", fake)
 
-    update(live_standalones("nubes"))
+    update(live_standalones("nubes"), HERE)
 
     [(args, kwargs)] = fake.calls
     assert args == ["qrexec-client-vm", "vault", "qixos.UpdateConfigVault+nubes"]
@@ -133,7 +185,7 @@ def test_one_failed_vault_does_not_stop_the_others(monkeypatch):
     monkeypatch.setattr(subprocess, "run", fake)
 
     with pytest.raises(UpdateError) as raised:
-        update(live_standalones("first", "second"))
+        update(live_standalones("first", "second"), HERE)
 
     assert [args[2] for args, _ in fake.calls] == [
         "qixos.UpdateConfigVault+first",
@@ -152,6 +204,6 @@ def test_a_bad_dir_fails_the_update_before_any_vault_is_called(monkeypatch):
         update(config(standalones={
             "s-first": nube(f"git+ssh://vault.qube/first?{LIVE}&dir=d"),
             "s-second": nube(f"git+ssh://vault.qube/second?{LIVE}&dir=../d"),
-        }))
+        }), HERE)
 
     assert fake.calls == []
