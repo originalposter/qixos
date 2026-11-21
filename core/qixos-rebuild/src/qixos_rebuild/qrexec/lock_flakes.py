@@ -2,10 +2,22 @@
 
 `nix flake update` fetches and parses every input a flake names, with the credentials of
 whatever runs it, so a parser or fetcher bug reached from any upstream runs code there. On
-the admin that would be the Admin API. It runs in a disposable started for the one call,
-which holds nothing and is destroyed afterwards, and its answer is untrusted:
-read_flake_lock and write_flake_lock below. One disposable per flake, so a lock is decided
-by nothing but that flake's own inputs.
+the admin that would be the Admin API.
+
+What `qixos-rebuild update` relies on, and where each is held:
+
+1. Only a disposable runs nix on an inner config: it holds nothing and is destroyed after
+   the one call. The admin only names flakes, and the vault only passes trees and reads
+   answers.
+2. One flake per disposable, so a lock is decided by nothing but that flake's own inputs.
+3. The admin hears only a vault's exit status (update.py).
+4. A disposable's answer is data: under MAX_LOCK_BYTES and JSON shaped like a lock, or
+   refused (read_flake_lock). Its log is escape-filtered and capped (lock_in_disposable).
+5. A lock is written only as flake.lock in flake_dir under the worktree, through no
+   symlink, since pushers decide the worktree's contents (write_flake_lock).
+6. A lock never replaces a flake changed since the tree was archived (write_flake_lock).
+7. flake_dir is relative with no `..` (Dir), and a repo name reaches only a repo inside
+   the vault's directory (qixos-community's blueprints/config-vault).
 
 The protocol, caller to disposable on stdin: one line of JSON, a LockRequest, then until
 EOF a tar of the tree. Back: exit status 0 with the new flake.lock as the whole of stdout,
@@ -193,8 +205,9 @@ def _read_at(dir_fd: int, name: str) -> bytes | None:
 
 def write_flake_lock(into: Path, flake_dir: str, data: bytes, before: FlakeState) -> str | None:
     """Write data as flake_dir's flake.lock under into. None if written, else why not."""
-    # into comes from the vault and flake_dir from the admin, so neither is a pusher's, but
-    # what is on disk under them is, symlinks included.
+    # The two paths are trusted: into is the vault's and flake_dir the admin's. The files
+    # and directories in the worktree are not, since a push writes them, so a pusher can
+    # make any directory along flake_dir a symlink.
     try:
         dir_fd = _open_flake_dir(into, flake_dir)
     except OSError:
