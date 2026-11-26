@@ -342,6 +342,7 @@ def lock_in_disposable(tar: Path, flake_dir: str, worktree: Path, log: BinaryIO)
         return f"the disposable speaks an older protocol than {PROTOCOL_VERSION}"
     if status != 0:
         return f"the disposable could not lock it, exit status {status}"
+    # read_flake_lock gives the lock as bytes, or as a str the reason there is none.
     if isinstance(answer, str):
         return answer
     return write_flake_lock(worktree, flake_dir, answer, before)
