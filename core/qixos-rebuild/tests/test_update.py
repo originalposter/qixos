@@ -172,7 +172,7 @@ def test_a_vault_is_told_which_dirs_and_answers_only_with_its_status(monkeypatch
 
     [(args, kwargs)] = fake.calls
     assert args == ["qrexec-client-vm", "vault", "qixos.UpdateConfigVault+nubes"]
-    assert json.loads(kwargs["input"]) == {"dirs": ["d"]}
+    assert json.loads(kwargs["input"]) == {"version": 0, "dirs": ["d"]}
     for stream in ("stdout", "stderr"):
         assert kwargs.get(stream) is subprocess.DEVNULL, (
             f"the vault's {stream} is inherited, so what a disposable fetched can reach "

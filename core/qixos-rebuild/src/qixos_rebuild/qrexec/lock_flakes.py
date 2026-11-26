@@ -24,6 +24,12 @@ The protocol, caller to disposable on stdin: one line of JSON, a LockRequest, th
 EOF a tar of the tree. Back: exit status 0 with the new flake.lock as the whole of stdout,
 or any other status when it could not lock the flake. nix's output goes to stderr, which
 the caller keeps as the log.
+
+The update-dvm runs the seed template's core, which can lag the caller's, and update is how
+it catches up, so a version mismatch must never stop an update. Changes stay additive: a
+new request field is optional, with today's behaviour as its default. Each request carries
+its version, and a side refuses only a newer one, with VERSION_TOO_NEW, so a caller making
+a breaking change later can fall back to an older version on that status.
 """
 import argparse
 import contextlib
@@ -43,6 +49,9 @@ from urllib.parse import quote
 from pydantic import AfterValidator, BaseModel
 
 SERVICE = "qixos.LockFlakes"
+
+PROTOCOL_VERSION = 0
+VERSION_TOO_NEW = 3
 
 # Far above any real lock, and refused before it is read into memory.
 MAX_LOCK_BYTES = 4 * 1024 * 1024
@@ -73,12 +82,21 @@ Dir = Annotated[str, AfterValidator(_inside_the_tree)]
 
 class LockRequest(BaseModel):
     """What a caller asks one disposable for."""
+    version: int = 0
     dir: Dir
 
 
 class UpdateRequest(BaseModel):
     """What the admin asks a vault for: the dirs to re-lock, a disposable each."""
+    version: int = 0
     dirs: list[Dir]
+
+
+def _refuse_if_newer(version: int):
+    if version > PROTOCOL_VERSION:
+        print(f"a request of protocol version {version}, and this side speaks up to "
+              f"{PROTOCOL_VERSION}", file=sys.stderr)
+        sys.exit(VERSION_TOO_NEW)
 
 
 # The disposable's half.
@@ -130,6 +148,7 @@ def keep_safe(member: tarfile.TarInfo, path: str) -> tarfile.TarInfo | None:
 def serve():
     """qixos.LockFlakes, in the disposable."""
     request = LockRequest.model_validate_json(sys.stdin.buffer.readline())
+    _refuse_if_newer(request.version)
     with tempfile.TemporaryDirectory() as root:
         with tarfile.open(fileobj=sys.stdin.buffer, mode="r|") as tar:
             tar.extractall(root, filter=keep_safe)
@@ -283,7 +302,8 @@ def lock_in_disposable(tar: Path, flake_dir: str, worktree: Path, log: BinaryIO)
 
     def send():
         try:
-            proc.stdin.write(LockRequest(dir=flake_dir).model_dump_json().encode() + b"\n")
+            request = LockRequest(version=PROTOCOL_VERSION, dir=flake_dir)
+            proc.stdin.write(request.model_dump_json().encode() + b"\n")
             with open(tar, "rb") as f:
                 while chunk := f.read(65536):
                     proc.stdin.write(chunk)
@@ -318,6 +338,8 @@ def lock_in_disposable(tar: Path, flake_dir: str, worktree: Path, log: BinaryIO)
             t.join()
     # The status first: a disposable that failed sends nothing, which is no lock either,
     # and the status is the reason.
+    if status == VERSION_TOO_NEW:
+        return f"the disposable speaks an older protocol than {PROTOCOL_VERSION}"
     if status != 0:
         return f"the disposable could not lock it, exit status {status}"
     if isinstance(answer, str):
@@ -357,5 +379,6 @@ def update_locks_main():
     args = parser.parse_args()
 
     request = UpdateRequest.model_validate_json(sys.stdin.buffer.read())
+    _refuse_if_newer(request.version)
     failed = relock(args.tar, request.dirs, args.worktree, sys.stderr.buffer)
     sys.exit(1 if failed else 0)

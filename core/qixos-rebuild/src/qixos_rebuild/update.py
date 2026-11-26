@@ -20,7 +20,7 @@ from urllib.parse import unquote, urlsplit
 
 from .config import QixosConfig, VmConfigMixin
 from .errors import UpdateError
-from .qrexec.lock_flakes import UpdateRequest, relock
+from .qrexec.lock_flakes import PROTOCOL_VERSION, VERSION_TOO_NEW, UpdateRequest, relock
 from .switch import local_flake_path_and_root, tar
 
 __all__ = ["UpdateError", "plan", "update"]
@@ -122,7 +122,7 @@ def update(config: QixosConfig, qixos_config_dir: Path):
     jobs, local_jobs, skipped = plan(config, qixos_config_dir)
     # Built before any lock is changed, since building one is what validates its dirs
     # (UpdateRequest refuses one outside the tree), so a bad dir changes nothing.
-    requests = {key: UpdateRequest(dirs=dirs) for key, dirs in jobs.items()}
+    requests = {key: UpdateRequest(version=PROTOCOL_VERSION, dirs=dirs) for key, dirs in jobs.items()}
     local_requests = {root: UpdateRequest(dirs=dirs) for root, dirs in local_jobs.items()}
 
     failed = []
@@ -149,6 +149,9 @@ def update(config: QixosConfig, qixos_config_dir: Path):
             failed.append(f"{repo} in [{vault}]: dom0 refused the call, because its "
                           f"policy has no {SERVICE} line for this admin or there is no "
                           f"qube by that name")
+        elif result.returncode == VERSION_TOO_NEW:
+            failed.append(f"{repo} in [{vault}]: the vault speaks an older update protocol "
+                          f"than {PROTOCOL_VERSION}")
         elif result.returncode != 0:
             failed.append(f"{repo} in [{vault}] exited {result.returncode}, see {log_path} there")
         else:

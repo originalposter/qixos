@@ -11,7 +11,9 @@ import io
 import json
 import os
 import subprocess
+import sys
 import tarfile
+import types
 
 import pytest
 from pydantic import ValidationError
@@ -91,7 +93,7 @@ def test_the_lock_lands_in_the_dir_it_was_asked_for(tree, tar, disposable):
     # Which disposable is dom0's to say, and what it prints reaches the log as text.
     assert fake.args[-2:] == ["@dispvm", "qixos.LockFlakes+"]
     assert "--filter-escape-chars-stderr" in fake.args
-    assert json.loads(fake.stdin.kept.split(b"\n", 1)[0]) == {"dir": "b/c"}
+    assert json.loads(fake.stdin.kept.split(b"\n", 1)[0]) == {"version": 0, "dir": "b/c"}
     assert b"nix says hello" in log.getvalue()
 
 
@@ -238,3 +240,22 @@ def test_the_disposable_relocks_the_dir_and_sends_what_it_wrote(tmp_path, monkey
     assert lock_dir(tmp_path, "good", out) is nix_succeeds
     assert out.getvalue() == sent
     assert commands[0][-2:] == ["--flake", f"path:{tmp_path}?dir=good"]
+
+
+@pytest.mark.parametrize("entry, request_bytes, argv", [
+    (lock_flakes.serve, b'{"version": 1, "dir": "a"}\n', ["qixos-lock-flakes"]),
+    (lock_flakes.update_locks_main, b'{"version": 1, "dirs": ["a"]}', ["qixos-update-locks", "t.tar", "tree"]),
+])
+def test_a_request_newer_than_this_side_is_refused_before_anything_runs(monkeypatch, entry, request_bytes, argv):
+    # A request from a newer caller is refused with a status of its own, which that caller
+    # can fall back on, and none of it is acted on, since this side cannot know what it
+    # means.
+    monkeypatch.setattr(sys, "stdin", types.SimpleNamespace(buffer=io.BytesIO(request_bytes)))
+    monkeypatch.setattr(sys, "argv", argv)
+    monkeypatch.setattr(subprocess, "run", lambda *a, **k: pytest.fail("ran nix"))
+    monkeypatch.setattr(subprocess, "Popen", lambda *a, **k: pytest.fail("called a disposable"))
+
+    with pytest.raises(SystemExit) as exited:
+        entry()
+
+    assert exited.value.code == lock_flakes.VERSION_TOO_NEW
