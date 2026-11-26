@@ -15,18 +15,25 @@ reason it was left alone: a flake on a forge, or one on a branch, tag or rev. On
 nube's own `flake.lock` moves: a flake it reaches by a relative `path:` input keeps its
 own pins.
 
-To use it, create a nube that acts as the disposable template each `flake.lock` is updated
-in (the lock nube), with a netvm and `templateForDispvms = true`, and give dom0 the lines
-for what you update, the first for localFlakes and the other two for a vault:
+To use it, make a disposable template each `flake.lock` is updated in (the lock nube). Its
+template decides every lock it computes, so base it on the seed template
+(`<admin>-base-template`), which every template family is cloned from and already trusts.
+The outer config cannot declare a nube on the seed template yet, so create it in dom0:
+
+    qvm-create --class AppVM --template <admin>-base-template --label gray <lock nube>
+    qvm-prefs <lock nube> template_for_dispvms True
+    qvm-prefs <lock nube> netvm <netvm>
+
+Then give dom0 the lines for what you update, the first for localFlakes and the other two
+for a vault:
 
     qixos.LockFlakes        * <admin> @dispvm   allow target=@dispvm:<lock nube>
     qixos.UpdateConfigVault * <admin> <vault>   allow
     qixos.LockFlakes        * <vault> @dispvm   allow target=@dispvm:<lock nube>
 
-The lock nube's template decides every lock it computes, so it belongs in a cluster you
-trust with every flake it locks, such as the vault's. Each flake costs a disposable
-started and its inputs fetched from scratch, so an update takes a while. The lock nube,
-and a vault, need a `qixCore` that includes this change.
+The seed template, and a vault, need a `qixCore` that includes this change. Nothing updates
+the seed template yet, so switch it by hand, the way `install.sh` builds it. Each flake
+costs a disposable started and its inputs fetched from scratch, so an update takes a while.
 
 ### DNS in nubes answers at once
 Name lookups in a nube no longer take about five seconds each: systemd-resolved now gets
