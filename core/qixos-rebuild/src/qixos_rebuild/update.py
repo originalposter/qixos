@@ -171,4 +171,4 @@ def update(config: QixosConfig, qixos_config_dir: Path):
             print(f"  {name}: {reason}")
 
     if failed:
-        raise UpdateError("Some flakes were not re-locked:\n  " + "\n  ".join(failed))
+        raise UpdateError("Failed to re-lock:\n  " + "\n  ".join(failed))

@@ -357,7 +357,7 @@ def relock(tar: Path, dirs: list[str], worktree: Path, log: BinaryIO) -> list[st
         log.flush()
         reason = lock_in_disposable(tar, flake_dir, worktree, log)
         if reason is not None:
-            log.write(f"not re-locked: {flake_dir}: {reason}\n".encode())
+            log.write(f"failed to re-lock {flake_dir}: {reason}\n".encode())
             log.flush()
             failed.append(flake_dir)
     return failed
