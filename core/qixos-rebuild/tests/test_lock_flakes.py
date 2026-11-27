@@ -20,7 +20,7 @@ from pydantic import ValidationError
 
 from qixos_rebuild.qrexec import lock_flakes
 from qixos_rebuild.qrexec.lock_flakes import (
-    LockRequest, UpdateRequest, copy_capped, flake_state_in_tar, keep_safe, lock_dir,
+    LockRequest, RelockRequest, copy_capped, flake_state_in_tar, keep_safe, lock_dir,
     lock_in_disposable, read_flake_lock, write_flake_lock,
 )
 
@@ -176,7 +176,7 @@ def test_dirs_stay_inside_the_tree(bad):
     with pytest.raises(ValidationError):
         LockRequest(dir=bad)
     with pytest.raises(ValidationError):
-        UpdateRequest(dirs=[bad])
+        RelockRequest(dirs=[bad])
 
 
 @pytest.mark.parametrize("prefix", ["./", ""])
@@ -244,7 +244,7 @@ def test_the_disposable_relocks_the_dir_and_sends_what_it_wrote(tmp_path, monkey
 
 @pytest.mark.parametrize("entry, request_bytes, argv", [
     (lock_flakes.serve, b'{"version": 1, "dir": "a"}\n', ["qixos-lock-flakes"]),
-    (lock_flakes.update_locks_main, b'{"version": 1, "dirs": ["a"]}', ["qixos-update-locks", "t.tar", "tree"]),
+    (lock_flakes.relock_tree_main, b'{"version": 1, "dirs": ["a"]}', ["qixos-relock-tree", "t.tar", "tree"]),
 ])
 def test_a_request_newer_than_this_side_is_refused_before_anything_runs(monkeypatch, entry, request_bytes, argv):
     # A request from a newer caller is refused with a status of its own, which that caller

@@ -1,4 +1,4 @@
-"""qixos-rebuild update: re-lock the flakes built from a working tree qixos can reach.
+"""qixos-rebuild relock: re-lock the flakes built from a working tree qixos can reach.
 
 That is a localFlake, whose tree is on the admin, and a nube built from a config vault's
 refs/qixos/live, which is the vault's worktree as it is. Every other nube is listed with
@@ -7,7 +7,7 @@ relative path input keeps its pins.
 
 The admin never fetches or evaluates an inner config. A localFlake's tree it sends to
 disposables itself (lock_flakes.py) and writes the locks into its checkout. A vault it
-asks over qixos.UpdateConfigVault to do the same with the dirs of one repo, and hears
+asks over qixos.RelockConfigVault to do the same with the dirs of one repo, and hears
 only its exit status, the rule qixos.Switch follows.
 """
 import logging
@@ -19,20 +19,20 @@ from typing import NamedTuple
 from urllib.parse import unquote, urlsplit
 
 from .config import QixosConfig, VmConfigMixin
-from .errors import UpdateError
-from .qrexec.lock_flakes import PROTOCOL_VERSION, VERSION_TOO_NEW, UpdateRequest, relock
+from .errors import RelockError
+from .qrexec.lock_flakes import PROTOCOL_VERSION, VERSION_TOO_NEW, RelockRequest, relock_tree
 from .switch import local_flake_path_and_root, tar
 
-__all__ = ["UpdateError", "plan", "update"]
+__all__ = ["RelockError", "plan", "relock"]
 
-SERVICE = "qixos.UpdateConfigVault"
+SERVICE = "qixos.RelockConfigVault"
 LIVE_REF = "refs/qixos/live"
 
-# Where a vault keeps the log of its last update of a repo. qixos-community's
+# Where a vault keeps the log of its last relock of a repo. qixos-community's
 # blueprints/config-vault writes it here, and the admin only says where it is.
-UPDATE_LOG = "~/.local/state/qixos/update-{repo}.log"
+RELOCK_LOG = "~/.local/state/qixos/relock-{repo}.log"
 
-log = logging.getLogger("qixos.update")
+log = logging.getLogger("qixos.relock")
 
 type VaultName = str
 type RepoName = str
@@ -118,26 +118,26 @@ def plan(config: QixosConfig, qixos_config_dir: Path) -> Plan:
     return result
 
 
-def update(config: QixosConfig, qixos_config_dir: Path):
+def relock(config: QixosConfig, qixos_config_dir: Path):
     jobs, local_jobs, skipped = plan(config, qixos_config_dir)
     # Built before any lock is changed, since building one is what validates its dirs
-    # (UpdateRequest refuses one outside the tree), so a bad dir changes nothing.
-    requests = {key: UpdateRequest(version=PROTOCOL_VERSION, dirs=dirs) for key, dirs in jobs.items()}
-    local_requests = {root: UpdateRequest(dirs=dirs) for root, dirs in local_jobs.items()}
+    # (RelockRequest refuses one outside the tree), so a bad dir changes nothing.
+    requests = {key: RelockRequest(version=PROTOCOL_VERSION, dirs=dirs) for key, dirs in jobs.items()}
+    local_requests = {root: RelockRequest(dirs=dirs) for root, dirs in local_jobs.items()}
 
     relocked, failed = [], []
     for root, request in local_requests.items():
         log.info("re-locking %s, a disposable per flake", root)
         archive = tar(root)
         try:
-            not_relocked = relock(archive, request.dirs, root, sys.stderr.buffer)
+            not_relocked = relock_tree(archive, request.dirs, root, sys.stderr.buffer)
         finally:
             os.unlink(archive)
         for flake_dir in request.dirs:
             (failed if flake_dir in not_relocked else relocked).append(f"{flake_dir} in {root}")
 
     for (vault, repo), request in requests.items():
-        log_path = UPDATE_LOG.format(repo=repo)
+        log_path = RELOCK_LOG.format(repo=repo)
         log.info("re-locking %s in [%s], a disposable per flake", repo, vault)
         log.info("Find the log on [%s] at %s", vault, log_path)
         result = subprocess.run(
@@ -151,7 +151,7 @@ def update(config: QixosConfig, qixos_config_dir: Path):
                           f"policy has no {SERVICE} line for this admin or there is no "
                           f"qube by that name")
         elif result.returncode == VERSION_TOO_NEW:
-            failed.append(f"{repo} in [{vault}]: the vault speaks an older update protocol "
+            failed.append(f"{repo} in [{vault}]: the vault speaks an older relock protocol "
                           f"than {PROTOCOL_VERSION}")
         elif result.returncode != 0:
             failed.append(f"{repo} in [{vault}] exited {result.returncode}, see {log_path} there")
@@ -171,4 +171,4 @@ def update(config: QixosConfig, qixos_config_dir: Path):
             print(f"  {name}: {reason}")
 
     if failed:
-        raise UpdateError("Failed to re-lock:\n  " + "\n  ".join(failed))
+        raise RelockError("Failed to re-lock:\n  " + "\n  ".join(failed))

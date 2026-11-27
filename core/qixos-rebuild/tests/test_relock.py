@@ -1,4 +1,4 @@
-"""qixos-rebuild update re-locks what is built from a working tree it can reach.
+"""qixos-rebuild relock re-locks what is built from a working tree it can reach.
 
 That is a localFlake, whose tree is on the admin, and a nube built from a config vault's
 refs/qixos/live, which is whatever is on disk in the vault. A lock written into either
@@ -19,8 +19,8 @@ import pytest
 from pydantic import ValidationError
 
 from qixos_rebuild.config import QixosConfig
-from qixos_rebuild import update as update_module
-from qixos_rebuild.update import UpdateError, plan, update
+from qixos_rebuild import relock as relock_module
+from qixos_rebuild.relock import RelockError, plan, relock
 
 LIVE = "ref=refs/qixos/live"
 
@@ -129,9 +129,9 @@ def test_local_flakes_are_relocked_from_a_tar_of_their_tree(repo, monkeypatch):
         seen["dirs"], seen["worktree"], seen["tar"] = dirs, worktree, tar
         return []
 
-    monkeypatch.setattr(update_module, "relock", fake_relock)
+    monkeypatch.setattr(relock_module, "relock_tree", fake_relock)
 
-    update(config(standalones={"s-a": local_nube("nubes/a")}), repo / "outer")
+    relock(config(standalones={"s-a": local_nube("nubes/a")}), repo / "outer")
 
     assert seen["dirs"] == ["nubes/a"]
     assert seen["worktree"] == repo.resolve()
@@ -139,11 +139,11 @@ def test_local_flakes_are_relocked_from_a_tar_of_their_tree(repo, monkeypatch):
     assert not Path(seen["tar"]).exists(), "the tar of the tree is left behind"
 
 
-def test_a_local_flake_not_relocked_fails_the_update(repo, monkeypatch, capsys):
-    monkeypatch.setattr(update_module, "relock", lambda tar, dirs, worktree, log: ["nubes/a"])
+def test_a_local_flake_not_relocked_fails_the_relock(repo, monkeypatch, capsys):
+    monkeypatch.setattr(relock_module, "relock_tree", lambda tar, dirs, worktree, log: ["nubes/a"])
 
-    with pytest.raises(UpdateError) as raised:
-        update(config(standalones={
+    with pytest.raises(RelockError) as raised:
+        relock(config(standalones={
             "s-a": local_nube("nubes/a"),
             "s-b": local_nube("nubes/b"),
         }), repo / "outer")
@@ -172,10 +172,10 @@ def test_a_vault_is_told_which_dirs_and_answers_only_with_its_status(monkeypatch
     fake = FakeRun([0])
     monkeypatch.setattr(subprocess, "run", fake)
 
-    update(live_standalones("nubes"), HERE)
+    relock(live_standalones("nubes"), HERE)
 
     [(args, kwargs)] = fake.calls
-    assert args == ["qrexec-client-vm", "vault", "qixos.UpdateConfigVault+nubes"]
+    assert args == ["qrexec-client-vm", "vault", "qixos.RelockConfigVault+nubes"]
     assert json.loads(kwargs["input"]) == {"version": 0, "dirs": ["d"]}
     for stream in ("stdout", "stderr"):
         assert kwargs.get(stream) is subprocess.DEVNULL, (
@@ -188,25 +188,25 @@ def test_one_failed_vault_does_not_stop_the_others(monkeypatch, capsys):
     fake = FakeRun([1, 0])
     monkeypatch.setattr(subprocess, "run", fake)
 
-    with pytest.raises(UpdateError) as raised:
-        update(live_standalones("first", "second"), HERE)
+    with pytest.raises(RelockError) as raised:
+        relock(live_standalones("first", "second"), HERE)
 
     assert [args[2] for args, _ in fake.calls] == [
-        "qixos.UpdateConfigVault+first",
-        "qixos.UpdateConfigVault+second",
+        "qixos.RelockConfigVault+first",
+        "qixos.RelockConfigVault+second",
     ]
     # The vault's own log is the only account of what failed, so the error says where.
     assert "vault" in str(raised.value)
-    assert "update-first.log" in str(raised.value)
+    assert "relock-first.log" in str(raised.value)
     assert capsys.readouterr().out == "Re-locked:\n  d in second in [vault]\n"
 
 
-def test_a_bad_dir_fails_the_update_before_any_vault_is_called(monkeypatch):
+def test_a_bad_dir_fails_the_relock_before_any_vault_is_called(monkeypatch):
     fake = FakeRun([0, 0])
     monkeypatch.setattr(subprocess, "run", fake)
 
     with pytest.raises(ValidationError):
-        update(config(standalones={
+        relock(config(standalones={
             "s-first": nube(f"git+ssh://vault.qube/first?{LIVE}&dir=d"),
             "s-second": nube(f"git+ssh://vault.qube/second?{LIVE}&dir=../d"),
         }), HERE)

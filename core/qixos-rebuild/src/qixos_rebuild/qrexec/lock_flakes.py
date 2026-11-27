@@ -4,13 +4,13 @@
 whatever runs it, so a parser or fetcher bug reached from any upstream runs code there. On
 the admin that would be the Admin API.
 
-What `qixos-rebuild update` relies on, and where each is held:
+What `qixos-rebuild relock` relies on, and where each is held:
 
 1. Only a disposable runs nix on an inner config: it holds nothing and is destroyed after
    the one call. The admin (for localFlakes) and the vault only pass trees and read
    flake.lock answers.
 2. One flake per disposable, so a lock is decided by nothing but that flake's own inputs.
-3. The admin hears only a vault's exit status (update.py). A disposable's answer it reads
+3. The admin hears only a vault's exit status (relock.py). A disposable's answer it reads
    itself, through 4 to 6.
 4. A disposable's answer is data: under MAX_LOCK_BYTES and JSON shaped like a lock, or
    refused (read_flake_lock). Its log is escape-filtered and capped (lock_in_disposable).
@@ -25,8 +25,8 @@ EOF a tar of the tree. Back: exit status 0 with the new flake.lock as the whole 
 or any other status when it could not lock the flake. nix's output goes to stderr, which
 the caller keeps as the log.
 
-The update-dvm runs the seed template's core, which can lag the caller's, and update is how
-it catches up, so a version mismatch must never stop an update. Changes stay additive: a
+The lock nube can run an older core than the caller's, and a relock is how it catches
+up, so a version mismatch must never stop a relock. Changes stay additive: a
 new request field is optional, with today's behaviour as its default. Each request carries
 its version, and a side refuses only a newer one, with VERSION_TOO_NEW, so a caller making
 a breaking change later can fall back to an older version on that status.
@@ -60,7 +60,7 @@ MAX_LOCK_BYTES = 4 * 1024 * 1024
 LOG_CAP = 1024 * 1024
 
 # Per disposable, after which the call is killed, so a stalled fetch cannot hold the vault
-# and the admin's update forever.
+# and the admin's relock forever.
 LOCK_DEADLINE = 30 * 60
 
 # How long the disposable waits for its own switch before locking anyway.
@@ -86,7 +86,7 @@ class LockRequest(BaseModel):
     dir: Dir
 
 
-class UpdateRequest(BaseModel):
+class RelockRequest(BaseModel):
     """What the admin asks a vault for: the dirs to re-lock, a disposable each."""
     version: int = 0
     dirs: list[Dir]
@@ -237,7 +237,7 @@ def write_flake_lock(worktree: Path, flake_dir: str, data: bytes, before: FlakeS
         # Changed since the tree was archived, by an edit or a push, so the lock is of a
         # flake that is no longer there and would overwrite the change.
         if (_read_at(dir_fd, "flake.nix"), _read_at(dir_fd, "flake.lock")) != before:
-            return "it changed in the worktree since the update began"
+            return "it changed in the worktree since the relock began"
 
         # The old lock's permissions carry over to the new one, and a lock that did not
         # exist yet gets the 0644 nix would give it.
@@ -348,7 +348,7 @@ def lock_in_disposable(tar: Path, flake_dir: str, worktree: Path, log: BinaryIO)
     return write_flake_lock(worktree, flake_dir, answer, before)
 
 
-def relock(tar: Path, dirs: list[str], worktree: Path, log: BinaryIO) -> list[str]:
+def relock_tree(tar: Path, dirs: list[str], worktree: Path, log: BinaryIO) -> list[str]:
     """Re-lock each dir of the tree in tar, a disposable each, writing the locks into
     worktree. Returns the dirs left as they were, each with its reason in the log."""
     failed = []
@@ -363,23 +363,23 @@ def relock(tar: Path, dirs: list[str], worktree: Path, log: BinaryIO) -> list[st
     return failed
 
 
-def update_locks_main():
-    """qixos-update-locks: a program, not a qrexec service.
+def relock_tree_main():
+    """qixos-relock-tree: a program, not a qrexec service.
 
-    A config vault's qixos.UpdateConfigVault script runs it with the tar of its live
-    snapshot and its worktree as arguments, and passes on the admin's UpdateRequest as
+    A config vault's qixos.RelockConfigVault script runs it with the tar of its live
+    snapshot and its worktree as arguments, and passes on the admin's RelockRequest as
     stdin. Logs to stderr, which that script points at its log.
     """
     parser = argparse.ArgumentParser(
-        prog="qixos-update-locks",
+        prog="qixos-relock-tree",
         description="Re-lock flakes of a tree, each in a disposable of its own, reading "
-        "the dirs as an UpdateRequest on stdin.",
+        "the dirs as an RelockRequest on stdin.",
     )
     parser.add_argument("tar", type=Path, help="a tar of the tree")
     parser.add_argument("worktree", type=Path, help="the tree to write each lock into")
     args = parser.parse_args()
 
-    request = UpdateRequest.model_validate_json(sys.stdin.buffer.read())
+    request = RelockRequest.model_validate_json(sys.stdin.buffer.read())
     _refuse_if_newer(request.version)
-    failed = relock(args.tar, request.dirs, args.worktree, sys.stderr.buffer)
+    failed = relock_tree(args.tar, request.dirs, args.worktree, sys.stderr.buffer)
     sys.exit(1 if failed else 0)

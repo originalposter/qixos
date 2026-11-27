@@ -2,30 +2,30 @@
 
 ## Unreleased
 
-### `qixos-rebuild update` re-locks localFlakes and the flakes a config vault serves
-`qixos-rebuild --flake <outer config> update` bumps the `flake.lock` of every nube built
+### `qixos-rebuild relock` re-locks localFlakes and the flakes a config vault serves
+`qixos-rebuild --flake <outer config> relock` bumps the `flake.lock` of every nube built
 from a `localFlake` or from a config vault's `refs/qixos/live` (qixos-community's
 `blueprints.config-vault`), and `switch --update` or `apply --update` then builds them.
 Neither the admin nor the vault runs nix on an inner config: each flake goes to a
 disposable of its own over `qixos.LockFlakes`, which every nube now has, and the lock it
 sends back is checked and written into the admin's checkout or the vault's worktree. The
 disposable's output is printed for a localFlake, and kept in the vault's
-`~/.local/state/qixos/update-<repo>.log` for a vault. Every other nube is listed with the
+`~/.local/state/qixos/relock-<repo>.log` for a vault. Every other nube is listed with the
 reason it was left alone: a flake on a forge, or one on a branch, tag or rev. Only each
 nube's own `flake.lock` moves: a flake it reaches by a relative `path:` input keeps its
 own pins.
 
-To use it, create a nube that acts as the disposable template each `flake.lock` is updated
+To use it, create a nube that acts as the disposable template each `flake.lock` is re-locked
 in (the lock nube), with a netvm and `templateForDispvms = true`, and give dom0 the lines
-for what you update, the first for localFlakes and the other two for a vault:
+for what you re-lock, the first for localFlakes and the other two for a vault:
 
     qixos.LockFlakes        * <admin> @dispvm   allow target=@dispvm:<lock nube>
-    qixos.UpdateConfigVault * <admin> <vault>   allow
+    qixos.RelockConfigVault * <admin> <vault>   allow
     qixos.LockFlakes        * <vault> @dispvm   allow target=@dispvm:<lock nube>
 
 The lock nube's template decides every lock it computes, so it belongs in a cluster you
 trust with every flake it locks, such as the vault's. Each flake costs a disposable
-started and its inputs fetched from scratch, so an update takes a while. The lock nube,
+started and its inputs fetched from scratch, so a relock takes a while. The lock nube,
 and a vault, need a `qixCore` that includes this change.
 
 ### DNS in nubes answers at once

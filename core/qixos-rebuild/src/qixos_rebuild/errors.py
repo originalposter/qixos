@@ -14,7 +14,7 @@ class QixosSwitchError(Exception):
     pass
 
 
-class UpdateError(Exception):
+class RelockError(Exception):
     pass
 
 
