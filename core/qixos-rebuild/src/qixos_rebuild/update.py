@@ -125,15 +125,16 @@ def update(config: QixosConfig, qixos_config_dir: Path):
     requests = {key: UpdateRequest(version=PROTOCOL_VERSION, dirs=dirs) for key, dirs in jobs.items()}
     local_requests = {root: UpdateRequest(dirs=dirs) for root, dirs in local_jobs.items()}
 
-    failed = []
+    relocked, failed = [], []
     for root, request in local_requests.items():
         log.info("re-locking %s, a disposable per flake", root)
         archive = tar(root)
         try:
-            for flake_dir in relock(archive, request.dirs, root, sys.stderr.buffer):
-                failed.append(f"{flake_dir} in {root}")
+            not_relocked = relock(archive, request.dirs, root, sys.stderr.buffer)
         finally:
             os.unlink(archive)
+        for flake_dir in request.dirs:
+            (failed if flake_dir in not_relocked else relocked).append(f"{flake_dir} in {root}")
 
     for (vault, repo), request in requests.items():
         log_path = UPDATE_LOG.format(repo=repo)
@@ -156,6 +157,13 @@ def update(config: QixosConfig, qixos_config_dir: Path):
             failed.append(f"{repo} in [{vault}] exited {result.returncode}, see {log_path} there")
         else:
             log.info("[%s] re-locked %s", vault, repo)
+            # A vault exits 0 only once every dir it was asked for is re-locked.
+            relocked += [f"{flake_dir} in {repo} in [{vault}]" for flake_dir in request.dirs]
+
+    if relocked:
+        print("Re-locked:")
+        for name in relocked:
+            print(f"  {name}")
 
     if skipped:
         print("Not re-locked:")

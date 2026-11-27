@@ -139,13 +139,17 @@ def test_local_flakes_are_relocked_from_a_tar_of_their_tree(repo, monkeypatch):
     assert not Path(seen["tar"]).exists(), "the tar of the tree is left behind"
 
 
-def test_a_local_flake_not_relocked_fails_the_update(repo, monkeypatch):
+def test_a_local_flake_not_relocked_fails_the_update(repo, monkeypatch, capsys):
     monkeypatch.setattr(update_module, "relock", lambda tar, dirs, worktree, log: ["nubes/a"])
 
     with pytest.raises(UpdateError) as raised:
-        update(config(standalones={"s-a": local_nube("nubes/a")}), repo / "outer")
+        update(config(standalones={
+            "s-a": local_nube("nubes/a"),
+            "s-b": local_nube("nubes/b"),
+        }), repo / "outer")
 
     assert "nubes/a" in str(raised.value)
+    assert capsys.readouterr().out == f"Re-locked:\n  nubes/b in {repo.resolve()}\n"
 
 
 class FakeRun:
@@ -180,7 +184,7 @@ def test_a_vault_is_told_which_dirs_and_answers_only_with_its_status(monkeypatch
         )
 
 
-def test_one_failed_vault_does_not_stop_the_others(monkeypatch):
+def test_one_failed_vault_does_not_stop_the_others(monkeypatch, capsys):
     fake = FakeRun([1, 0])
     monkeypatch.setattr(subprocess, "run", fake)
 
@@ -194,6 +198,7 @@ def test_one_failed_vault_does_not_stop_the_others(monkeypatch):
     # The vault's own log is the only account of what failed, so the error says where.
     assert "vault" in str(raised.value)
     assert "update-first.log" in str(raised.value)
+    assert capsys.readouterr().out == "Re-locked:\n  d in second in [vault]\n"
 
 
 def test_a_bad_dir_fails_the_update_before_any_vault_is_called(monkeypatch):
