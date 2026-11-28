@@ -13,7 +13,7 @@ import json
 import subprocess
 import tarfile
 
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 import pytest
 from pydantic import ValidationError
@@ -21,6 +21,7 @@ from pydantic import ValidationError
 from qixos_rebuild.config import QixosConfig
 from qixos_rebuild import relock as relock_module
 from qixos_rebuild.relock import RelockError, plan, relock
+from qixos_rebuild.switch import tar
 
 LIVE = "ref=refs/qixos/live"
 
@@ -125,7 +126,7 @@ def test_local_flakes_are_relocked_from_a_tar_of_their_tree(repo, monkeypatch):
 
     def fake_relock(tar, dirs, worktree, log):
         with tarfile.open(tar) as archive:
-            seen["names"] = archive.getnames()
+            seen["names"] = names(archive)
         seen["dirs"], seen["worktree"], seen["tar"] = dirs, worktree, tar
         return []
 
@@ -135,8 +136,31 @@ def test_local_flakes_are_relocked_from_a_tar_of_their_tree(repo, monkeypatch):
 
     assert seen["dirs"] == ["nubes/a"]
     assert seen["worktree"] == repo.resolve()
-    assert "./nubes/a/flake.nix" in seen["names"]
+    assert "nubes/a/flake.nix" in seen["names"]
     assert not Path(seen["tar"]).exists(), "the tar of the tree is left behind"
+
+
+def names(archive):
+    return {str(PurePosixPath(n)) for n in archive.getnames()}
+
+
+def test_a_local_tree_is_shipped_as_git_add_would_record_it(repo):
+    # What someone editing means to build includes files they have not added yet. What
+    # they ignore, and the history, stay on the admin.
+    (repo / ".gitignore").write_text("secret\n")
+    (repo / "secret").write_text("x\n")
+    (repo / "nubes/a/new.nix").write_text("{}\n")
+
+    path = tar(repo)
+    try:
+        with tarfile.open(path) as archive:
+            shipped = names(archive)
+    finally:
+        path.unlink()
+
+    assert "nubes/a/new.nix" in shipped
+    assert "secret" not in shipped
+    assert not [n for n in shipped if n == ".git" or n.startswith(".git/")]
 
 
 def test_a_local_flake_not_relocked_fails_the_relock(repo, monkeypatch, capsys):
