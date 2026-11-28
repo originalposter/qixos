@@ -2,6 +2,7 @@ import logging
 import subprocess
 import tempfile
 import os
+import shutil
 import hashlib
 
 from qixos_rebuild.errors import LocalFlakeError, QixosSwitchError
@@ -73,12 +74,40 @@ def local_flake_path_and_root(local_flake: LocalFlake, qixos_config_dir: Path) -
 def tar(tardir: Path) -> Path:
     with tempfile.NamedTemporaryFile(suffix=".tar", delete=False) as tmp:
         tar_path = tmp.name
-        subprocess.run(
-            ["tar", "-C", str(tardir), "-c", "."],
-            stdout=tmp,
-            check=True
-        )
+        if (tardir / ".git").exists():
+            # What `git add -A` would record, as a config vault's live ref is: untracked
+            # files go, ignored ones and the history stay here. The template makes a repo
+            # of a tree without .git and adds all of it, so nix sees everything sent.
+            subprocess.run(
+                ["git", "-C", str(tardir), "archive", "--format=tar", _worktree_tree(tardir)],
+                stdout=tmp,
+                check=True
+            )
+        else:
+            subprocess.run(
+                ["tar", "-C", str(tardir), "-c", "."],
+                stdout=tmp,
+                check=True
+            )
         return Path(tar_path)
+
+
+def _worktree_tree(root: Path) -> str:
+    """The tree `git add -A` would record in root, leaving root's own index alone."""
+    # git reads only this repo's config, which no clone or pull writes, so nothing here
+    # runs a command the tree chose.
+    git = ["git", "-C", str(root)]
+    index = subprocess.check_output(
+        [*git, "rev-parse", "--path-format=absolute", "--git-path", "index"], text=True
+    ).strip()
+    with tempfile.TemporaryDirectory() as d:
+        copy = os.path.join(d, "index")
+        # A repo with no commit yet can have no index, and git makes a missing one.
+        if os.path.exists(index):
+            shutil.copyfile(index, copy)
+        env = {**os.environ, "GIT_INDEX_FILE": copy}
+        subprocess.run([*git, "add", "-A"], env=env, check=True)
+        return subprocess.check_output([*git, "write-tree"], env=env, text=True).strip()
 
 
 def switch_protocol(tmpl_name: str, blob: ProtocolJson, tardirs: list[Path]):
