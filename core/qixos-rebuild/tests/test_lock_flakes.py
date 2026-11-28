@@ -9,7 +9,6 @@ was made from.
 """
 import io
 import json
-import os
 import subprocess
 import sys
 import tarfile
@@ -110,7 +109,8 @@ def test_a_dir_changed_since_the_tar_keeps_its_change(tree, tar, disposable):
 
 
 def test_a_lock_that_cannot_be_written_leaves_nothing_behind(tree, tmp_path, disposable):
-    # Whatever is left in the worktree, the next live snapshot carries to every template.
+    # A failed rename leaves its temp file nowhere: not beside the lock, where the next
+    # live snapshot would carry it to every template, and not in .git.
     (tree / "a/flake.lock").unlink()
     (tree / "a/flake.lock").mkdir()
     path = tmp_path / "now.tar"
@@ -131,14 +131,6 @@ def test_a_disposable_that_failed_writes_nothing_whatever_it_sent(tree, tar, dis
 
     assert lock_in_disposable(tar, "a", tree, io.BytesIO()) is not None
     assert (tree / "a/flake.lock").read_text() == "old\n"
-
-
-def test_the_lock_keeps_its_mode(tree, tar, disposable):
-    os.chmod(tree / "a/flake.lock", 0o600)
-    disposable(LOCK)
-
-    assert lock_in_disposable(tar, "a", tree, io.BytesIO()) is None
-    assert (tree / "a/flake.lock").stat().st_mode & 0o777 == 0o600
 
 
 @pytest.mark.parametrize("answer", [

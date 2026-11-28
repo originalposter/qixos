@@ -26,10 +26,10 @@ or any other status when it could not lock the flake. nix's output goes to stder
 the caller keeps as the log.
 
 The lock nube can run an older core than the caller's, and a relock is how it catches
-up, so a version mismatch must never stop a relock. Changes stay additive: a
-new request field is optional, with today's behaviour as its default. Each request carries
-its version, and a side refuses only a newer one, with VERSION_TOO_NEW, so a caller making
-a breaking change later can fall back to an older version on that status.
+up, so a version mismatch must never stop a relock. Changes stay additive: a new request
+field is optional, with today's behaviour as its default. Each request carries its
+version, and a side refuses only a newer one, with VERSION_TOO_NEW, so a caller making a
+breaking change later can fall back to an older version on that status.
 """
 import argparse
 import contextlib
@@ -226,9 +226,10 @@ def _read_at(dir_fd: int, name: str) -> bytes | None:
 def write_flake_lock(worktree: Path, flake_dir: str, data: bytes, before: FlakeState) -> str | None:
     """Write data as flake_dir's flake.lock under worktree. None if written, else why not.
     """
-    # The two paths are trusted: worktree is the vault's and flake_dir the admin's. The
-    # files and directories in the worktree are not, since a push writes them, so a pusher
-    # can make any directory along flake_dir a symlink.
+    # The two paths are trusted: worktree is the caller's (the vault's worktree, or the
+    # admin's checkout for a localFlake) and flake_dir the admin's. The files and
+    # directories in a vault's worktree are not, since a push writes them, so a pusher can
+    # make any directory along flake_dir a symlink.
     try:
         dir_fd = _open_flake_dir(worktree, flake_dir)
     except OSError:
@@ -373,7 +374,7 @@ def relock_tree_main():
     parser = argparse.ArgumentParser(
         prog="qixos-relock-tree",
         description="Re-lock flakes of a tree, each in a disposable of its own, reading "
-        "the dirs as an RelockRequest on stdin.",
+        "the dirs as a RelockRequest on stdin.",
     )
     parser.add_argument("tar", type=Path, help="a tar of the tree")
     parser.add_argument("worktree", type=Path, help="the tree to write each lock into")
