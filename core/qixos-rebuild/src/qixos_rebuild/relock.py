@@ -121,7 +121,8 @@ def plan(config: QixosConfig, qixos_config_dir: Path) -> Plan:
 def relock(config: QixosConfig, qixos_config_dir: Path, admin: str):
     jobs, local_jobs, skipped = plan(config, qixos_config_dir)
     # Built before any lock is changed, since building one is what validates its dirs
-    # (RelockRequest refuses one outside the tree), so a bad dir changes nothing.
+    # (RelockRequest refuses one outside the tree), so a bad dir changes nothing. The
+    # local ones are never sent, only built for that, so they need no version.
     requests = {key: RelockRequest(version=PROTOCOL_VERSION, dirs=dirs) for key, dirs in jobs.items()}
     local_requests = {root: RelockRequest(dirs=dirs) for root, dirs in local_jobs.items()}
 
