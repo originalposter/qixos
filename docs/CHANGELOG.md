@@ -28,6 +28,23 @@ trust with every flake it locks, such as the vault's. Each flake costs a disposa
 started and its inputs fetched from scratch, so a relock takes a while. The lock nube,
 and a vault, need a `qixCore` that includes this change.
 
+### A localFlake is built as `git add -A` would record it
+A localFlake's git root used to reach its template whole, `.git` included, and the build
+saw only the files git tracked, so a new file failed the switch with "is not tracked by
+Git" until someone ran `git add`. It is now sent as `git add -A` would record it, leaving
+your index alone: untracked files are built, and what the tree's own `.gitignore` files
+name, and the history, stay on the admin. `qixos-rebuild relock` sends its disposables the
+same tree.
+
+- An untracked file now lands in the template's `/nix/store`, readable by every nube in
+  the cluster, as a committed one always has. Keep anything that must not out with a
+  `.gitignore` in the tree: the checkout's `.git` is not read, so neither
+  `.git/info/exclude` nor a global excludes file applies, and a file force-added despite a
+  `.gitignore` is left out.
+- A `result` link that a `.gitignore` in the tree names no longer fails the switch.
+- `self.rev` is no longer set for a localFlake, since the template's copy has no commit.
+  It was set only when the checkout had no uncommitted change.
+
 ### DNS in nubes answers at once
 Name lookups in a nube no longer take about five seconds each: systemd-resolved now gets
 the qube's nameservers.
