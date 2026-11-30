@@ -351,10 +351,10 @@ def lock_in_disposable(tar: Path, flake_dir: str, worktree: Path, log: BinaryIO)
     return write_flake_lock(worktree, flake_dir, answer, before)
 
 
-def relock_tree(tar: Path, dirs: list[str], worktree: Path, log: BinaryIO) -> list[str]:
+def relock_tree(tar: Path, dirs: list[str], worktree: Path, log: BinaryIO) -> dict[str, str]:
     """Re-lock each dir of the tree in tar, a disposable each, writing the locks into
-    worktree. Returns the dirs left as they were, each with its reason in the log."""
-    failed = []
+    worktree. Returns the dirs left as they were, each with why."""
+    failed = {}
     for flake_dir in dirs:
         log.write(f"re-locking {flake_dir} in a disposable\n".encode())
         log.flush()
@@ -362,7 +362,7 @@ def relock_tree(tar: Path, dirs: list[str], worktree: Path, log: BinaryIO) -> li
         if reason is not None:
             log.write(f"failed to re-lock {flake_dir}: {reason}\n".encode())
             log.flush()
-            failed.append(flake_dir)
+            failed[flake_dir] = reason
     return failed
 
 
@@ -385,4 +385,12 @@ def relock_tree_main():
     request = RelockRequest.model_validate_json(sys.stdin.buffer.read())
     _refuse_if_newer(request.version)
     failed = relock_tree(args.tar, request.dirs, args.worktree, sys.stderr.buffer)
+    # Last, where someone the admin sends to this log looks first.
+    relocked = [d for d in request.dirs if d not in failed]
+    summary = ""
+    if relocked:
+        summary += "Re-locked:\n" + "".join(f"  {d}\n" for d in relocked)
+    if failed:
+        summary += "Failed to re-lock:\n" + "".join(f"  {d}: {r}\n" for d, r in failed.items())
+    sys.stderr.buffer.write(summary.encode())
     sys.exit(1 if failed else 0)

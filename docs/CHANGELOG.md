@@ -10,10 +10,10 @@ Neither the admin nor the vault runs nix on an inner config: each flake goes to 
 disposable of its own over `qixos.LockFlakes`, which every nube now has, and the lock it
 sends back is checked and written into the admin's checkout or the vault's worktree. The
 disposable's output is printed for a localFlake, and kept in the vault's
-`~/.local/state/qixos/relock-<repo>.log` for a vault. Every other nube is listed with the
-reason it was left alone: a flake on a forge, or one on a branch, tag or rev. Only each
-nube's own `flake.lock` moves: a flake it reaches by a relative `path:` input keeps its
-own pins.
+`~/.local/state/qixos/relock-<repo>.log` for a vault, which ends saying which flakes were
+re-locked and which were not, and why. Every other nube is listed with the reason it was
+left alone: a flake on a forge, or one on a branch, tag or rev. Only each nube's own
+`flake.lock` moves: a flake it reaches by a relative `path:` input keeps its own pins.
 
 To use it, create a nube that acts as the disposable template each `flake.lock` is re-locked
 in (the lock nube), with a netvm and `templateForDispvms = true`, and give dom0 the lines

@@ -134,7 +134,10 @@ def relock(config: QixosConfig, qixos_config_dir: Path):
         finally:
             os.unlink(archive)
         for flake_dir in request.dirs:
-            (failed if flake_dir in not_relocked else relocked).append(f"{flake_dir} in {root}")
+            if flake_dir in not_relocked:
+                failed.append(f"{flake_dir} in {root}: {not_relocked[flake_dir]}")
+            else:
+                relocked.append(f"{flake_dir} in {root}")
 
     for (vault, repo), request in requests.items():
         log_path = RELOCK_LOG.format(repo=repo)
@@ -150,6 +153,14 @@ def relock(config: QixosConfig, qixos_config_dir: Path):
             failed.append(f"{repo} in [{vault}]: dom0 refused the call, because its "
                           f"policy has no {SERVICE} line for this admin or there is no "
                           f"qube by that name")
+        elif result.returncode == 127:
+            failed.append(f"{repo} in [{vault}] has no {SERVICE} it can run (exit status "
+                          f"127): it has not switched to a configuration serving it, or that "
+                          f"configuration's qixCore has no qixos-relock-tree")
+        elif result.returncode == 1:
+            failed.append(f"{repo} in [{vault}] exited 1: at least one flake was not "
+                          f"re-locked, and any that were are written into its worktree. The "
+                          f"end of {log_path} there says which")
         elif result.returncode == VERSION_TOO_NEW:
             failed.append(f"{repo} in [{vault}]: the vault speaks an older relock protocol "
                           f"than {PROTOCOL_VERSION}")

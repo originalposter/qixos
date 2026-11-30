@@ -128,7 +128,7 @@ def test_local_flakes_are_relocked_from_a_tar_of_their_tree(repo, monkeypatch):
         with tarfile.open(tar) as archive:
             seen["names"] = names(archive)
         seen["dirs"], seen["worktree"], seen["tar"] = dirs, worktree, tar
-        return []
+        return {}
 
     monkeypatch.setattr(relock_module, "relock_tree", fake_relock)
 
@@ -176,7 +176,7 @@ def test_the_checkouts_own_git_config_runs_nothing(repo, tmp_path_factory):
 
 
 def test_a_local_flake_not_relocked_fails_the_relock(repo, monkeypatch, capsys):
-    monkeypatch.setattr(relock_module, "relock_tree", lambda tar, dirs, worktree, log: ["nubes/a"])
+    monkeypatch.setattr(relock_module, "relock_tree", lambda tar, dirs, worktree, log: {"nubes/a": "it broke"})
 
     with pytest.raises(RelockError) as raised:
         relock(config(standalones={
