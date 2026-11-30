@@ -109,7 +109,7 @@ def repo(tmp_path):
 
 
 def test_local_flakes_are_grouped_by_the_tree_they_are_shipped_from(repo):
-    # The switch ships a localFlake's whole git root, so that is the tree its lock is made
+    # The switch ships a localFlake's git root, so that is the tree its lock is made
     # from and written into, and dirs are relative to it.
     p = plan(config(standalones={
         "s-a": local_nube("nubes/a"),

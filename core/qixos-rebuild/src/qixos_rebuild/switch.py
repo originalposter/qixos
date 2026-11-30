@@ -94,13 +94,11 @@ def tar(tardir: Path) -> Path:
 def _archive_worktree(root: Path, out):
     """Write root to out as a tar of what `git add -A` would record, without its .git."""
     # Untracked files go, as in a config vault's live ref; what the tree's .gitignore files
-    # name, and the history, stay here. The template makes a repo of a tree without .git
-    # and adds all of it, so nix sees everything sent.
+    # name, and the history, stay here. The template adds all of a tree without .git.
     #
-    # Through a git dir of our own that starts empty, with no system or user config. The
-    # checkout's .git can have come onto the admin with it, by qvm-copy or a tar, and its
-    # config names commands `add -A` would run (core.fsmonitor, filters), so none of it is
-    # read. A file force-added despite .gitignore stays here for the same reason.
+    # Through an empty git dir of our own, with no system or user config: a checkout copied
+    # onto the admin brings its .git/config, whose commands `add -A` would run
+    # (core.fsmonitor, filters). So a file force-added despite .gitignore stays here too.
     with tempfile.TemporaryDirectory() as d:
         no_config = {**os.environ, "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull}
         git_dir = os.path.join(d, "git")

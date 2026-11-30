@@ -4,8 +4,8 @@ The disposable fetches every input of the flake it is given from the internet, s
 fetcher bug reached from one upstream can make it say anything. It is asked for one
 flake.lock and that is all it gets to be: JSON shaped like a lock, no larger than a lock
 has a reason to be, landing at <dir>/flake.lock for the dir the caller chose, never
-through a symlink out of the tree, and never over a flake that changed since the tree it
-was made from.
+through a symlink out of the tree, and not over a flake that changed since the tree it was
+made from, as checked just before the write.
 """
 import io
 import json
