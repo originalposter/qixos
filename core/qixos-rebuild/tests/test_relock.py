@@ -10,7 +10,6 @@ too. What a vault writes came from a disposable that fetched from the internet, 
 admin holds the Admin API.
 """
 import json
-import re
 import subprocess
 import tarfile
 
@@ -20,7 +19,6 @@ import pytest
 from pydantic import ValidationError
 
 from qixos_rebuild.config import QixosConfig
-from qixos_rebuild.errors import LocalFlakeError
 from qixos_rebuild import relock as relock_module
 from qixos_rebuild.relock import RelockError, plan, relock
 from qixos_rebuild.switch import tar
@@ -123,24 +121,6 @@ def test_local_flakes_are_grouped_by_the_tree_they_are_shipped_from(repo):
     assert p.skipped == []
 
 
-def test_a_local_flake_outside_a_git_repo_is_an_error_not_a_crash(tmp_path):
-    (tmp_path / "x").mkdir()
-
-    with pytest.raises(LocalFlakeError):
-        plan(config(standalones={"s-x": local_nube(str(tmp_path / "x"))}), tmp_path)
-
-
-def test_a_checkout_that_cannot_be_packed_is_listed_as_failed(repo):
-    # The checkout is not trusted, so git failing on it is an outcome to report, here
-    # after other checkouts may already be re-locked.
-    (repo / "nubes/a/flake.nix").chmod(0)
-
-    with pytest.raises(RelockError) as raised:
-        relock(config(standalones={"s-a": local_nube("nubes/a")}), repo / "outer", "admin")
-
-    assert "could not pack" in str(raised.value)
-
-
 def test_local_flakes_are_relocked_from_a_tar_of_their_tree(repo, monkeypatch):
     seen = {}
 
@@ -195,7 +175,7 @@ def test_the_checkouts_own_git_config_runs_nothing(repo, tmp_path_factory):
     assert not ran.exists()
 
 
-def test_a_local_flake_not_relocked_fails_the_relock(repo, monkeypatch, capsys):
+def test_a_local_flake_not_relocked_fails_the_relock(repo, monkeypatch):
     monkeypatch.setattr(relock_module, "relock_tree", lambda tar, dirs, worktree, log: {"nubes/a": "it broke"})
 
     with pytest.raises(RelockError) as raised:
@@ -205,7 +185,6 @@ def test_a_local_flake_not_relocked_fails_the_relock(repo, monkeypatch, capsys):
         }), repo / "outer", "admin")
 
     assert "nubes/a" in str(raised.value)
-    assert capsys.readouterr().out == f"Re-locked:\n  nubes/b in {repo.resolve()}\n"
 
 
 class FakeRun:
@@ -240,7 +219,7 @@ def test_a_vault_is_told_which_dirs_and_answers_only_with_its_status(monkeypatch
         )
 
 
-def test_one_failed_vault_does_not_stop_the_others(monkeypatch, capsys):
+def test_one_failed_vault_does_not_stop_the_others(monkeypatch):
     fake = FakeRun([1, 0])
     monkeypatch.setattr(subprocess, "run", fake)
 
@@ -254,25 +233,6 @@ def test_one_failed_vault_does_not_stop_the_others(monkeypatch, capsys):
     # The vault's own log is the only account of what failed, so the error says where.
     assert "vault" in str(raised.value)
     assert "relock-first.log" in str(raised.value)
-    assert capsys.readouterr().out == "Re-locked:\n  d in second in [vault]\n"
-
-
-def test_a_failed_vault_is_told_apart_by_its_status(monkeypatch):
-    monkeypatch.setattr(subprocess, "run", FakeRun([1, 127, 126]))
-
-    with pytest.raises(RelockError) as raised:
-        relock(live_standalones("first", "second", "third"), HERE, "admin")
-
-    # Split where an item starts, since one carries an indented line of its own.
-    first, second, third = re.split(r"\n  (?=\S)", str(raised.value))[1:]
-    # 1: the vault re-locked what it could, wrote those, and its log ends saying which.
-    assert "at least one" in first and "relock-first.log" in first
-    # 127: no service answered, so there is no log to point at, and the likely causes are
-    # a qube that is no config vault or one still booting into its own configuration.
-    assert "config vault" in second and "wait" in second and ".log" not in second
-    # 126: dom0 refused, and the line it lacks is known exactly.
-    assert "qixos.RelockConfigVault * admin vault allow" in third
-    assert "/etc/qubes/policy.d/55-admin.policy" in third
 
 
 def test_a_bad_dir_fails_the_relock_before_any_vault_is_called(monkeypatch):

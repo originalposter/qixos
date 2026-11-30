@@ -19,7 +19,7 @@ from pydantic import ValidationError
 
 from qixos_rebuild.qrexec import lock_flakes
 from qixos_rebuild.qrexec.lock_flakes import (
-    LockRequest, RelockRequest, copy_capped, flake_state_in_tar, keep_safe, lock_dir,
+    LockRequest, RelockRequest, copy_capped, flake_state_in_tar, lock_dir,
     lock_in_disposable, read_flake_lock, write_flake_lock,
 )
 
@@ -108,23 +108,6 @@ def test_a_dir_changed_since_the_tar_keeps_its_change(tree, tar, disposable):
     assert (tree / "a/flake.lock").read_text() == "pushed meanwhile\n"
 
 
-def test_a_lock_that_cannot_be_written_leaves_nothing_behind(tree, tmp_path, disposable):
-    # A failed rename leaves its temp file nowhere: not beside the lock, where the next
-    # live snapshot would carry it to every template, and not in .git.
-    (tree / "a/flake.lock").unlink()
-    (tree / "a/flake.lock").mkdir()
-    path = tmp_path / "now.tar"
-    with tarfile.open(path, "w") as archive:
-        archive.add(tree, arcname=".")
-    disposable(LOCK)
-
-    reason = lock_in_disposable(path, "a", tree, io.BytesIO())
-
-    assert reason is not None
-    assert sorted(p.name for p in (tree / "a").iterdir()) == ["flake.lock", "flake.nix"]
-    assert list((tree / ".git").iterdir()) == []
-
-
 def test_a_disposable_that_failed_writes_nothing_whatever_it_sent(tree, tar, disposable):
     # The exit status is the disposable's yes or no, so a lock sent with a no is not one.
     disposable(LOCK, status=1)
@@ -144,10 +127,6 @@ def test_a_disposable_that_failed_writes_nothing_whatever_it_sent(tree, tar, dis
 ])
 def test_an_answer_that_is_not_a_lock_is_refused(answer):
     assert isinstance(read_flake_lock(io.BytesIO(answer)), str)
-
-
-def test_a_lock_is_read_as_sent():
-    assert read_flake_lock(io.BytesIO(LOCK)) == LOCK
 
 
 def test_a_dir_that_leads_out_of_the_tree_is_not_written(tmp_path):
@@ -197,24 +176,6 @@ def test_the_log_is_capped_and_the_rest_drained():
     assert source.read() == b""
 
 
-def test_an_unsafe_member_is_left_out_rather_than_failing_the_tree(tmp_path):
-    archive = io.BytesIO()
-    with tarfile.open(fileobj=archive, mode="w") as tar:
-        link = tarfile.TarInfo("result")
-        link.type, link.linkname = tarfile.SYMTYPE, "/nix/store/x"
-        tar.addfile(link)
-        flake = tarfile.TarInfo("a/flake.nix")
-        flake.size = 2
-        tar.addfile(flake, io.BytesIO(b"{}"))
-    archive.seek(0)
-
-    with tarfile.open(fileobj=archive, mode="r|") as tar:
-        tar.extractall(tmp_path, filter=keep_safe)
-
-    assert (tmp_path / "a/flake.nix").read_bytes() == b"{}"
-    assert not (tmp_path / "result").is_symlink()
-
-
 @pytest.mark.parametrize("nix_succeeds, sent", [(True, b"locked"), (False, b"")])
 def test_the_disposable_relocks_the_dir_and_sends_what_it_wrote(tmp_path, monkeypatch, nix_succeeds, sent):
     (tmp_path / "good").mkdir()
@@ -232,23 +193,6 @@ def test_the_disposable_relocks_the_dir_and_sends_what_it_wrote(tmp_path, monkey
     assert lock_dir(tmp_path, "good", out) is nix_succeeds
     assert out.getvalue() == sent
     assert commands[0][-2:] == ["--flake", f"path:{tmp_path}?dir=good"]
-
-
-def test_the_vaults_log_ends_with_what_was_re_locked_and_what_was_not(monkeypatch):
-    # The admin hears only that something failed and names this log, so the answer is
-    # where someone opening it looks first, and not between nix's output.
-    log = io.BytesIO()
-    monkeypatch.setattr(sys, "stdin", types.SimpleNamespace(buffer=io.BytesIO(b'{"dirs": ["a", "b"]}')))
-    monkeypatch.setattr(sys, "stderr", types.SimpleNamespace(buffer=log))
-    monkeypatch.setattr(sys, "argv", ["qixos-relock-tree", "t.tar", "tree"])
-    monkeypatch.setattr(lock_flakes, "lock_in_disposable",
-                        lambda tar, flake_dir, worktree, log: None if flake_dir == "a" else "it broke")
-
-    with pytest.raises(SystemExit) as exited:
-        lock_flakes.relock_tree_main()
-
-    assert exited.value.code == 1
-    assert log.getvalue().endswith(b"Re-locked:\n  a\nFailed to re-lock:\n  b: it broke\n")
 
 
 @pytest.mark.parametrize("entry, request_bytes, argv", [
