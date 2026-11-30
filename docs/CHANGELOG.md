@@ -2,6 +2,49 @@
 
 ## Unreleased
 
+### `qixos-rebuild relock` re-locks localFlakes and the flakes a config vault serves
+`qixos-rebuild --flake <outer config> relock` bumps the `flake.lock` of every nube built
+from a `localFlake` or from a config vault's `refs/qixos/live` (qixos-community's
+`blueprints.config-vault`), and `switch --update` or `apply --update` then builds them.
+Neither the admin nor the vault runs nix on an inner config: each flake goes to a
+disposable of its own over `qixos.LockFlakes`, which every nube now has, and the lock it
+sends back is checked and written into the admin's checkout or the vault's worktree. The
+disposable's output is printed for a localFlake, and kept in the vault's
+`~/.local/state/qixos/relock-<repo>.log` for a vault, which ends saying which flakes were
+re-locked and which were not, and why. Every other nube is listed with the reason it was
+left alone: a flake on a forge, or one on a branch, tag or rev. Only each nube's own
+`flake.lock` moves: a flake it reaches by a relative `path:` input keeps its own pins.
+
+To use it, create a nube that acts as the disposable template each `flake.lock` is re-locked
+in (the lock nube), with a netvm and `templateForDispvms = true`, and give dom0 the lines
+for what you re-lock, the first for localFlakes and the other two for a vault:
+
+    qixos.LockFlakes        * <admin> @dispvm   allow target=@dispvm:<lock nube>
+    qixos.RelockConfigVault * <admin> <vault>   allow
+    qixos.LockFlakes        * <vault> @dispvm   allow target=@dispvm:<lock nube>
+
+The lock nube's template decides every lock it computes, so it belongs in a cluster you
+trust with every flake it locks, such as the vault's. Each flake costs a disposable
+started and its inputs fetched from scratch, so a relock takes a while. The lock nube,
+and a vault, need a `qixCore` that includes this change.
+
+### A localFlake is built as `git add -A` would record it
+A localFlake's git root used to reach its template whole, `.git` included, and the build
+saw only the files git tracked, so a new file failed the switch with "is not tracked by
+Git" until someone ran `git add`. It is now sent as `git add -A` would record it, leaving
+your index alone: untracked files are built, and what the tree's own `.gitignore` files
+name, and the history, stay on the admin. `qixos-rebuild relock` sends its disposables the
+same tree.
+
+- An untracked file now lands in the template's `/nix/store`, readable by every nube in
+  the cluster, as a committed one always has. Keep anything that must not out with a
+  `.gitignore` in the tree: the checkout's `.git` is not read, so neither
+  `.git/info/exclude` nor a global excludes file applies, and a file force-added despite a
+  `.gitignore` is left out.
+- A `result` link that a `.gitignore` in the tree names no longer fails the switch.
+- `self.rev` is no longer set for a localFlake, since the template's copy has no commit.
+  It was set only when the checkout had no uncommitted change.
+
 ### DNS in nubes answers at once
 Name lookups in a nube no longer take about five seconds each: systemd-resolved now gets
 the qube's nameservers.

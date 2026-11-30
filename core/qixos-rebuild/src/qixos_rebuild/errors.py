@@ -14,6 +14,10 @@ class QixosSwitchError(Exception):
     pass
 
 
+class RelockError(Exception):
+    pass
+
+
 class RenameError(Exception):
     def __init__(self, error_msg: str) -> None:
         super().__init__("rename error:", error_msg)
@@ -82,3 +86,11 @@ class LocalFlakeError(Exception):
     @classmethod
     def path_absolute_with_copy_dir(cls) -> "LocalFlakeError":
         return cls("path can not be an absolute path when copyDir is set")
+
+    @classmethod
+    def not_in_a_git_repo(cls, path) -> "LocalFlakeError":
+        return cls(f"{path} is not in a git repo; give it a copyDir to ship it without git")
+
+    @classmethod
+    def could_not_pack(cls, root) -> "LocalFlakeError":
+        return cls(f"could not pack {root} to send it, for the reason above")

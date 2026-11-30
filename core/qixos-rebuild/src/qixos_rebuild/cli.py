@@ -6,8 +6,9 @@ from pydantic import ValidationError
 import qubesadmin
 from .config import eval_config
 from .apply import apply
-from .switch import switch_templates
-from .errors import ConfigError, DuplicateVmName, NixError, NoBaseTemplateError, NoDispVmTemplateError, NoNetVmError, QixosSwitchError, QubesError, RenameError, LocalFlakeError
+from .switch import switch_templates, _flake_argument_to_qixos_config_dir
+from .relock import relock
+from .errors import ConfigError, DuplicateVmName, NixError, NoBaseTemplateError, NoDispVmTemplateError, NoNetVmError, QixosSwitchError, QubesError, RenameError, LocalFlakeError, RelockError
 from .qrexec.protocol import OomKillerError, SinceLast
 from .state import get_managed_vms, diff, validate
 
@@ -36,6 +37,11 @@ def cmd_switch(args, app):
     log.info("switch")
     config = eval_config(args.flake)
     switch_templates(config, app, args.flake, only=args.only, update_lockfile=args.update)
+
+
+def cmd_relock(args, app):
+    log.info("relock")
+    relock(eval_config(args.flake), _flake_argument_to_qixos_config_dir(args.flake), app.local_name)
 
 
 def cmd_diff(args, app):
@@ -139,6 +145,12 @@ def main():
     )
     p_switch.set_defaults(func=cmd_switch)
 
+    p_relock = sub.add_parser(
+        "relock",
+        help="Re-lock localFlakes and the flakes config vaults serve from refs/qixos/live",
+    )
+    p_relock.set_defaults(func=cmd_relock)
+
     p_diff = sub.add_parser("diff", help="Show what would change without applying")
     p_diff.set_defaults(func=cmd_diff)
 
@@ -172,6 +184,8 @@ def main():
     except QixosSwitchError as e:
         print(e, file=sys.stderr)
     except OomKillerError as e:
+        print(e, file=sys.stderr)
+    except RelockError as e:
         print(e, file=sys.stderr)
     else:
         return 0

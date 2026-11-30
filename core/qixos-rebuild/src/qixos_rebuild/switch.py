@@ -30,11 +30,13 @@ def _flake_argument_to_qixos_config_dir(flake_arg: str) -> Path:
 # safe assumption unless someone really knows what they are doing and removed git.
 # In that case they will have to manually use copyDir if they want to use a local copy.
 def _git_root(path: Path) -> Path:
-    # TODO: Error in case this isn't a git repo
-    return Path(subprocess.check_output(
-        ["git", "-C", str(path), "rev-parse", "--show-toplevel"],
-        text=True
-    ).strip())
+    try:
+        return Path(subprocess.check_output(
+            ["git", "-C", str(path), "rev-parse", "--show-toplevel"],
+            text=True
+        ).strip())
+    except subprocess.CalledProcessError:
+        raise LocalFlakeError.not_in_a_git_repo(path)
 
 
 # Accepts a local flake and the qixosConfiguration flake path.
@@ -73,12 +75,43 @@ def local_flake_path_and_root(local_flake: LocalFlake, qixos_config_dir: Path) -
 def tar(tardir: Path) -> Path:
     with tempfile.NamedTemporaryFile(suffix=".tar", delete=False) as tmp:
         tar_path = tmp.name
-        subprocess.run(
-            ["tar", "-C", str(tardir), "-c", "."],
-            stdout=tmp,
-            check=True
-        )
+        # git's or tar's own message is already on the terminal, so ours only says where.
+        try:
+            if (tardir / ".git").exists():
+                _archive_worktree(tardir, tmp)
+            else:
+                subprocess.run(
+                    ["tar", "-C", str(tardir), "-c", "."],
+                    stdout=tmp,
+                    check=True
+                )
+        except subprocess.CalledProcessError:
+            os.unlink(tar_path)
+            raise LocalFlakeError.could_not_pack(tardir)
         return Path(tar_path)
+
+
+def _archive_worktree(root: Path, out):
+    """Write root to out as a tar of what `git add -A` would record, without its .git."""
+    # Untracked files go, as in a config vault's live ref; what the tree's .gitignore files
+    # name, and the history, stay here. The template adds all of a tree without .git.
+    #
+    # Through an empty git dir of our own, with no system or user config: a checkout copied
+    # onto the admin brings its .git/config, whose commands `add -A` would run
+    # (core.fsmonitor, filters). So a file force-added despite .gitignore stays here too.
+    with tempfile.TemporaryDirectory() as d:
+        no_config = {**os.environ, "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull}
+        git_dir = os.path.join(d, "git")
+        subprocess.run(["git", "init", "-q", "--bare", "--template=", git_dir], env=no_config, check=True)
+        env = {
+            **no_config,
+            "GIT_DIR": git_dir,
+            "GIT_WORK_TREE": str(root),
+            "GIT_INDEX_FILE": os.path.join(d, "index"),
+        }
+        subprocess.run(["git", "add", "-A"], env=env, check=True)
+        tree = subprocess.check_output(["git", "write-tree"], env=env, text=True).strip()
+        subprocess.run(["git", "archive", "--format=tar", tree], env=env, stdout=out, check=True)
 
 
 def switch_protocol(tmpl_name: str, blob: ProtocolJson, tardirs: list[Path]):
