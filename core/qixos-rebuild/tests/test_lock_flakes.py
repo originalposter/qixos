@@ -234,6 +234,23 @@ def test_the_disposable_relocks_the_dir_and_sends_what_it_wrote(tmp_path, monkey
     assert commands[0][-2:] == ["--flake", f"path:{tmp_path}?dir=good"]
 
 
+def test_the_vaults_log_ends_with_what_was_re_locked_and_what_was_not(monkeypatch):
+    # The admin hears only that something failed and names this log, so the answer is
+    # where someone opening it looks first, and not between nix's output.
+    log = io.BytesIO()
+    monkeypatch.setattr(sys, "stdin", types.SimpleNamespace(buffer=io.BytesIO(b'{"dirs": ["a", "b"]}')))
+    monkeypatch.setattr(sys, "stderr", types.SimpleNamespace(buffer=log))
+    monkeypatch.setattr(sys, "argv", ["qixos-relock-tree", "t.tar", "tree"])
+    monkeypatch.setattr(lock_flakes, "lock_in_disposable",
+                        lambda tar, flake_dir, worktree, log: None if flake_dir == "a" else "it broke")
+
+    with pytest.raises(SystemExit) as exited:
+        lock_flakes.relock_tree_main()
+
+    assert exited.value.code == 1
+    assert log.getvalue().endswith(b"Re-locked:\n  a\nFailed to re-lock:\n  b: it broke\n")
+
+
 @pytest.mark.parametrize("entry, request_bytes, argv", [
     (lock_flakes.serve, b'{"version": 1, "dir": "a"}\n', ["qixos-lock-flakes"]),
     (lock_flakes.relock_tree_main, b'{"version": 1, "dirs": ["a"]}', ["qixos-relock-tree", "t.tar", "tree"]),

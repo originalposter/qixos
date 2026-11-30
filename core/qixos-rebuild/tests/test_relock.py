@@ -237,6 +237,19 @@ def test_one_failed_vault_does_not_stop_the_others(monkeypatch, capsys):
     assert capsys.readouterr().out == "Re-locked:\n  d in second in [vault]\n"
 
 
+def test_a_failed_vault_is_told_apart_by_its_status(monkeypatch):
+    monkeypatch.setattr(subprocess, "run", FakeRun([1, 127]))
+
+    with pytest.raises(RelockError) as raised:
+        relock(live_standalones("first", "second"), HERE)
+
+    first, second = str(raised.value).splitlines()[1:]
+    # 1: the vault re-locked what it could, wrote those, and its log ends saying which.
+    assert "at least one" in first and "relock-first.log" in first
+    # 127: no service answered, so there is no log to point at.
+    assert "qixos.RelockConfigVault" in second and ".log" not in second
+
+
 def test_a_bad_dir_fails_the_relock_before_any_vault_is_called(monkeypatch):
     fake = FakeRun([0, 0])
     monkeypatch.setattr(subprocess, "run", fake)
