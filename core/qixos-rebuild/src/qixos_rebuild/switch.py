@@ -2,7 +2,6 @@ import logging
 import subprocess
 import tempfile
 import os
-import shutil
 import hashlib
 
 from qixos_rebuild.errors import LocalFlakeError, QixosSwitchError
@@ -75,14 +74,7 @@ def tar(tardir: Path) -> Path:
     with tempfile.NamedTemporaryFile(suffix=".tar", delete=False) as tmp:
         tar_path = tmp.name
         if (tardir / ".git").exists():
-            # What `git add -A` would record, as a config vault's live ref is: untracked
-            # files go, ignored ones and the history stay here. The template makes a repo
-            # of a tree without .git and adds all of it, so nix sees everything sent.
-            subprocess.run(
-                ["git", "-C", str(tardir), "archive", "--format=tar", _worktree_tree(tardir)],
-                stdout=tmp,
-                check=True
-            )
+            _archive_worktree(tardir, tmp)
         else:
             subprocess.run(
                 ["tar", "-C", str(tardir), "-c", "."],
@@ -92,22 +84,29 @@ def tar(tardir: Path) -> Path:
         return Path(tar_path)
 
 
-def _worktree_tree(root: Path) -> str:
-    """The tree `git add -A` would record in root, leaving root's own index alone."""
-    # git reads only this repo's config, which no clone or pull writes, so nothing here
-    # runs a command the tree chose.
-    git = ["git", "-C", str(root)]
-    index = subprocess.check_output(
-        [*git, "rev-parse", "--path-format=absolute", "--git-path", "index"], text=True
-    ).strip()
+def _archive_worktree(root: Path, out):
+    """Write root to out as a tar of what `git add -A` would record, without its .git."""
+    # Untracked files go, as in a config vault's live ref; what the tree's .gitignore files
+    # name, and the history, stay here. The template makes a repo of a tree without .git
+    # and adds all of it, so nix sees everything sent.
+    #
+    # Through a git dir of our own that starts empty, with no system or user config. The
+    # checkout's .git can have come onto the admin with it, by qvm-copy or a tar, and its
+    # config names commands `add -A` would run (core.fsmonitor, filters), so none of it is
+    # read. A file force-added despite .gitignore stays here for the same reason.
     with tempfile.TemporaryDirectory() as d:
-        copy = os.path.join(d, "index")
-        # A repo with no commit yet can have no index, and git makes a missing one.
-        if os.path.exists(index):
-            shutil.copyfile(index, copy)
-        env = {**os.environ, "GIT_INDEX_FILE": copy}
-        subprocess.run([*git, "add", "-A"], env=env, check=True)
-        return subprocess.check_output([*git, "write-tree"], env=env, text=True).strip()
+        no_config = {**os.environ, "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull}
+        git_dir = os.path.join(d, "git")
+        subprocess.run(["git", "init", "-q", "--bare", "--template=", git_dir], env=no_config, check=True)
+        env = {
+            **no_config,
+            "GIT_DIR": git_dir,
+            "GIT_WORK_TREE": str(root),
+            "GIT_INDEX_FILE": os.path.join(d, "index"),
+        }
+        subprocess.run(["git", "add", "-A"], env=env, check=True)
+        tree = subprocess.check_output(["git", "write-tree"], env=env, text=True).strip()
+        subprocess.run(["git", "archive", "--format=tar", tree], env=env, stdout=out, check=True)
 
 
 def switch_protocol(tmpl_name: str, blob: ProtocolJson, tardirs: list[Path]):

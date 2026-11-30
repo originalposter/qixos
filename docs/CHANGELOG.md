@@ -31,13 +31,17 @@ and a vault, need a `qixCore` that includes this change.
 ### A localFlake is built as `git add -A` would record it
 A localFlake's git root used to reach its template whole, `.git` included, and the build
 saw only the files git tracked, so a new file failed the switch with "is not tracked by
-Git" until someone ran `git add`. It is now sent as `git add -A` would record it, without
-touching your index: untracked files are built, and what `.gitignore` names, and the
-history, stay on the admin. `qixos-rebuild relock` sends its disposables the same tree.
+Git" until someone ran `git add`. It is now sent as `git add -A` would record it, leaving
+your index alone: untracked files are built, and what the tree's own `.gitignore` files
+name, and the history, stay on the admin. `qixos-rebuild relock` sends its disposables the
+same tree.
 
 - An untracked file now lands in the template's `/nix/store`, readable by every nube in
-  the cluster, as a committed one always has. Ignore anything that must not.
-- A gitignored `result` link no longer fails the switch.
+  the cluster, as a committed one always has. Keep anything that must not out with a
+  `.gitignore` in the tree: the checkout's `.git` is not read, so neither
+  `.git/info/exclude` nor a global excludes file applies, and a file force-added despite a
+  `.gitignore` is left out.
+- A `result` link that a `.gitignore` in the tree names no longer fails the switch.
 - `self.rev` is no longer set for a localFlake, since the template's copy has no commit.
   It was set only when the checkout had no uncommitted change.
 
