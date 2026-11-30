@@ -11,14 +11,18 @@ What `qixos-rebuild relock` relies on, and where each is held:
    flake.lock answers.
 2. One flake per disposable, so a lock is decided by nothing but that flake's own inputs.
 3. The admin hears only a vault's exit status (relock.py). A disposable's answer it reads
-   itself, through 4 to 6.
+   itself, through 4 and 5.
 4. A disposable's answer is data: under MAX_LOCK_BYTES and JSON shaped like a lock, or
    refused (read_flake_lock). Its log is escape-filtered and capped (lock_in_disposable).
 5. A lock is written only as flake.lock in flake_dir under the worktree, through no
    symlink, since pushers decide the worktree's contents (write_flake_lock).
-6. A lock never replaces a flake changed since the tree was archived (write_flake_lock).
-7. flake_dir is relative with no `..` (Dir), and a repo name reaches only a repo inside
+6. flake_dir is relative with no `..` (Dir), and a repo name reaches only a repo inside
    the vault's directory (qixos-community's blueprints/config-vault).
+
+Not among them: write_flake_lock refuses a flake changed since the tree was archived, so a
+push or an edit made during a relock is kept. It checks just before the rename, and a
+change landing between the two is overwritten. That costs no trust, since the lock is a
+disposable's either way.
 
 The protocol, caller to disposable on stdin: one line of JSON, a LockRequest, then until
 EOF a tar of the tree. Back: exit status 0 with the new flake.lock as the whole of stdout,
