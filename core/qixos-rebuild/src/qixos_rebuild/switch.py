@@ -30,11 +30,13 @@ def _flake_argument_to_qixos_config_dir(flake_arg: str) -> Path:
 # safe assumption unless someone really knows what they are doing and removed git.
 # In that case they will have to manually use copyDir if they want to use a local copy.
 def _git_root(path: Path) -> Path:
-    # TODO: Error in case this isn't a git repo
-    return Path(subprocess.check_output(
-        ["git", "-C", str(path), "rev-parse", "--show-toplevel"],
-        text=True
-    ).strip())
+    try:
+        return Path(subprocess.check_output(
+            ["git", "-C", str(path), "rev-parse", "--show-toplevel"],
+            text=True
+        ).strip())
+    except subprocess.CalledProcessError:
+        raise LocalFlakeError.not_in_a_git_repo(path)
 
 
 # Accepts a local flake and the qixosConfiguration flake path.
@@ -73,14 +75,19 @@ def local_flake_path_and_root(local_flake: LocalFlake, qixos_config_dir: Path) -
 def tar(tardir: Path) -> Path:
     with tempfile.NamedTemporaryFile(suffix=".tar", delete=False) as tmp:
         tar_path = tmp.name
-        if (tardir / ".git").exists():
-            _archive_worktree(tardir, tmp)
-        else:
-            subprocess.run(
-                ["tar", "-C", str(tardir), "-c", "."],
-                stdout=tmp,
-                check=True
-            )
+        # git's or tar's own message is already on the terminal, so ours only says where.
+        try:
+            if (tardir / ".git").exists():
+                _archive_worktree(tardir, tmp)
+            else:
+                subprocess.run(
+                    ["tar", "-C", str(tardir), "-c", "."],
+                    stdout=tmp,
+                    check=True
+                )
+        except subprocess.CalledProcessError:
+            os.unlink(tar_path)
+            raise LocalFlakeError.could_not_pack(tardir)
         return Path(tar_path)
 
 

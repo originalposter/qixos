@@ -19,7 +19,7 @@ from typing import NamedTuple
 from urllib.parse import unquote, urlsplit
 
 from .config import QixosConfig, VmConfigMixin
-from .errors import RelockError
+from .errors import LocalFlakeError, RelockError
 from .qrexec.lock_flakes import PROTOCOL_VERSION, VERSION_TOO_NEW, RelockRequest, relock_tree
 from .switch import local_flake_path_and_root, tar
 
@@ -128,7 +128,13 @@ def relock(config: QixosConfig, qixos_config_dir: Path, admin: str):
     relocked, failed = [], []
     for root, request in local_requests.items():
         log.info("re-locking %s, a disposable per flake", root)
-        archive = tar(root)
+        # Reported and passed over like a failed vault, since other trees may already be
+        # re-locked and the rest can still be.
+        try:
+            archive = tar(root)
+        except LocalFlakeError as e:
+            failed.append(str(e))
+            continue
         try:
             not_relocked = relock_tree(archive, request.dirs, root, sys.stderr.buffer)
         finally:
