@@ -119,13 +119,11 @@ def lock_dir(root: Path, flake_dir: str, out: BinaryIO) -> bool:
     """Re-lock flake_dir of the tree at root, writing the lock to out. True if it did."""
     print(f"re-locking {flake_dir}", file=sys.stderr, flush=True)
     # path:, so the tree needs no .git. stdout to fd 2, since this process's stdout is the
-    # protocol. The flags are the switch's own re-lock's (qixos_switch.lock_flake), so a
-    # flake the switch can lock is not refused here: --refresh because the disposable's
-    # home, ~/.cache/nix with it, is a copy of the lock nube's, and nix would take a fetch
-    # cached there over upstream.
+    # protocol. --refresh because the disposable's home, ~/.cache/nix with it, is a copy of
+    # the lock nube's, and nix would take a fetch cached there over upstream.
     result = subprocess.run(
         ["nix", "--extra-experimental-features", "nix-command flakes",
-         "flake", "update", "--allow-dirty-locks", "--refresh",
+         "flake", "update", "--refresh",
          "--flake", f"path:{root}?dir={quote(flake_dir)}"],
         stdout=2,
     )
