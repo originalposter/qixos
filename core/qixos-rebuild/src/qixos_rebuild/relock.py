@@ -118,7 +118,7 @@ def plan(config: QixosConfig, qixos_config_dir: Path) -> Plan:
     return result
 
 
-def relock(config: QixosConfig, qixos_config_dir: Path):
+def relock(config: QixosConfig, qixos_config_dir: Path, admin: str):
     jobs, local_jobs, skipped = plan(config, qixos_config_dir)
     # Built before any lock is changed, since building one is what validates its dirs
     # (RelockRequest refuses one outside the tree), so a bad dir changes nothing.

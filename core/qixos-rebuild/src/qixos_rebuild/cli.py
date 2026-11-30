@@ -41,7 +41,7 @@ def cmd_switch(args, app):
 
 def cmd_relock(args, app):
     log.info("relock")
-    relock(eval_config(args.flake), _flake_argument_to_qixos_config_dir(args.flake))
+    relock(eval_config(args.flake), _flake_argument_to_qixos_config_dir(args.flake), app.local_name)
 
 
 def cmd_diff(args, app):
