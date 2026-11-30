@@ -141,6 +141,8 @@ def relock(config: QixosConfig, qixos_config_dir: Path):
 
     for (vault, repo), request in requests.items():
         log_path = RELOCK_LOG.format(repo=repo)
+        # Single quotes, so ~ is the vault's home rather than the admin's.
+        read_log = f"qvm-run -p {vault} 'cat {log_path}'"
         log.info("re-locking %s in [%s], a disposable per flake", repo, vault)
         log.info("Find the log on [%s] at %s", vault, log_path)
         result = subprocess.run(
@@ -155,17 +157,17 @@ def relock(config: QixosConfig, qixos_config_dir: Path):
                           f"qube by that name")
         elif result.returncode == 127:
             failed.append(f"{repo} in [{vault}] has no {SERVICE} it can run (exit status "
-                          f"127): it has not switched to a configuration serving it, or that "
-                          f"configuration's qixCore has no qixos-relock-tree")
+                          f"127). Make sure its configuration serves it, with a qixCore that "
+                          f"has qixos-relock-tree, and that the vault has switched to it")
         elif result.returncode == 1:
             failed.append(f"{repo} in [{vault}] exited 1: at least one flake was not "
-                          f"re-locked, and any that were are written into its worktree. The "
-                          f"end of {log_path} there says which")
+                          f"re-locked, and any that were are written into its worktree. To "
+                          f"see which: {read_log}")
         elif result.returncode == VERSION_TOO_NEW:
             failed.append(f"{repo} in [{vault}]: the vault speaks an older relock protocol "
                           f"than {PROTOCOL_VERSION}")
         elif result.returncode != 0:
-            failed.append(f"{repo} in [{vault}] exited {result.returncode}, see {log_path} there")
+            failed.append(f"{repo} in [{vault}] exited {result.returncode}. Its log: {read_log}")
         else:
             log.info("[%s] re-locked %s", vault, repo)
             # A vault exits 0 only once every dir it was asked for is re-locked.
