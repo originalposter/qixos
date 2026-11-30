@@ -21,6 +21,7 @@ from pydantic import ValidationError
 from qixos_rebuild.config import QixosConfig
 from qixos_rebuild import relock as relock_module
 from qixos_rebuild.relock import RelockError, plan, relock
+from qixos_rebuild.switch import tar
 
 LIVE = "ref=refs/qixos/live"
 
@@ -143,8 +144,35 @@ def names(archive):
     return {str(PurePosixPath(n)) for n in archive.getnames()}
 
 
+def test_a_local_tree_is_shipped_as_git_add_would_record_it(repo):
+    # What someone editing means to build includes files they have not added yet. What
+    # they ignore, and the history, stay on the admin.
+    (repo / ".gitignore").write_text("secret\n")
+    (repo / "secret").write_text("x\n")
+    (repo / "nubes/a/new.nix").write_text("{}\n")
+
+    path = tar(repo)
+    try:
+        with tarfile.open(path) as archive:
+            shipped = names(archive)
+    finally:
+        path.unlink()
+
+    assert "nubes/a/new.nix" in shipped
+    assert "secret" not in shipped
+    assert not [n for n in shipped if n == ".git" or n.startswith(".git/")]
 
 
+def test_the_checkouts_own_git_config_runs_nothing(repo, tmp_path_factory):
+    # A checkout copied onto the admin brings its .git/config, and whoever wrote that
+    # chose the commands in it that git runs.
+    ran = tmp_path_factory.mktemp("out") / "ran"
+    subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True)
+    subprocess.run(["git", "-C", str(repo), "config", "core.fsmonitor", f"touch {ran}"], check=True)
+
+    tar(repo).unlink()
+
+    assert not ran.exists()
 
 
 def test_a_local_flake_not_relocked_fails_the_relock(repo, monkeypatch):
