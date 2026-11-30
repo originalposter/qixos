@@ -10,6 +10,7 @@ too. What a vault writes came from a disposable that fetched from the internet, 
 admin holds the Admin API.
 """
 import json
+import re
 import subprocess
 import tarfile
 
@@ -243,7 +244,8 @@ def test_a_failed_vault_is_told_apart_by_its_status(monkeypatch):
     with pytest.raises(RelockError) as raised:
         relock(live_standalones("first", "second", "third"), HERE, "admin")
 
-    first, second, third = str(raised.value).split("\n  ")[1:]
+    # Split where an item starts, since one carries an indented line of its own.
+    first, second, third = re.split(r"\n  (?=\S)", str(raised.value))[1:]
     # 1: the vault re-locked what it could, wrote those, and its log ends saying which.
     assert "at least one" in first and "relock-first.log" in first
     # 127: no service answered, so there is no log to point at, and the likely causes are

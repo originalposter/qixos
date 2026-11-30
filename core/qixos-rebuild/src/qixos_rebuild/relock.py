@@ -152,13 +152,15 @@ def relock(config: QixosConfig, qixos_config_dir: Path, admin: str):
             stderr=subprocess.DEVNULL,
         )
         if result.returncode == 126:
-            failed.append(f"{repo} in [{vault}]: dom0 refused the call, because its "
-                          f"policy has no {SERVICE} line for this admin or there is no "
-                          f"qube by that name")
+            failed.append(f"{repo} in [{vault}]: dom0 refused the call (exit status 126). "
+                          f"Either there is no qube by that name, or dom0 needs this line, in "
+                          f"/etc/qubes/policy.d/55-{admin}.policy:\n"
+                          f"      {SERVICE} * {admin} {vault} allow")
         elif result.returncode == 127:
             failed.append(f"{repo} in [{vault}] has no {SERVICE} it can run (exit status "
-                          f"127). Make sure its configuration serves it, with a qixCore that "
-                          f"has qixos-relock-tree, and that the vault has switched to it")
+                          f"127). It must be a config vault, and one that was halted serves "
+                          f"it only once it has switched to its own configuration: start it, "
+                          f"wait 5 seconds, and relock again")
         elif result.returncode == 1:
             failed.append(f"{repo} in [{vault}] exited 1: at least one flake was not "
                           f"re-locked, and any that were are written into its worktree. To "
