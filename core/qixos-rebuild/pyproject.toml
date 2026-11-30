@@ -16,6 +16,8 @@ admin = ["qubesadmin"]
 [project.scripts]
 qixos-rebuild = "qixos_rebuild.cli:main"
 qixos-switch = "qixos_rebuild.qrexec.qixos_switch:main"
+qixos-lock-flakes = "qixos_rebuild.qrexec.lock_flakes:serve"
+qixos-relock-tree = "qixos_rebuild.qrexec.lock_flakes:relock_tree_main"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/qixos_rebuild"]
