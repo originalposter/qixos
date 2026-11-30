@@ -20,6 +20,7 @@ import pytest
 from pydantic import ValidationError
 
 from qixos_rebuild.config import QixosConfig
+from qixos_rebuild.errors import LocalFlakeError
 from qixos_rebuild import relock as relock_module
 from qixos_rebuild.relock import RelockError, plan, relock
 from qixos_rebuild.switch import tar
@@ -120,6 +121,24 @@ def test_local_flakes_are_grouped_by_the_tree_they_are_shipped_from(repo):
 
     assert p.local == {repo.resolve(): ["nubes/a", "nubes/b"]}
     assert p.skipped == []
+
+
+def test_a_local_flake_outside_a_git_repo_is_an_error_not_a_crash(tmp_path):
+    (tmp_path / "x").mkdir()
+
+    with pytest.raises(LocalFlakeError):
+        plan(config(standalones={"s-x": local_nube(str(tmp_path / "x"))}), tmp_path)
+
+
+def test_a_checkout_that_cannot_be_packed_is_listed_as_failed(repo):
+    # The checkout is not trusted, so git failing on it is an outcome to report, here
+    # after other checkouts may already be re-locked.
+    (repo / "nubes/a/flake.nix").chmod(0)
+
+    with pytest.raises(RelockError) as raised:
+        relock(config(standalones={"s-a": local_nube("nubes/a")}), repo / "outer", "admin")
+
+    assert "could not pack" in str(raised.value)
 
 
 def test_local_flakes_are_relocked_from_a_tar_of_their_tree(repo, monkeypatch):
