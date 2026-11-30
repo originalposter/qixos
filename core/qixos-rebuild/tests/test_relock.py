@@ -163,6 +163,18 @@ def test_a_local_tree_is_shipped_as_git_add_would_record_it(repo):
     assert not [n for n in shipped if n == ".git" or n.startswith(".git/")]
 
 
+def test_the_checkouts_own_git_config_runs_nothing(repo, tmp_path_factory):
+    # A checkout copied onto the admin brings its .git/config, and whoever wrote that
+    # chose the commands in it that git runs.
+    ran = tmp_path_factory.mktemp("out") / "ran"
+    subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True)
+    subprocess.run(["git", "-C", str(repo), "config", "core.fsmonitor", f"touch {ran}"], check=True)
+
+    tar(repo).unlink()
+
+    assert not ran.exists()
+
+
 def test_a_local_flake_not_relocked_fails_the_relock(repo, monkeypatch, capsys):
     monkeypatch.setattr(relock_module, "relock_tree", lambda tar, dirs, worktree, log: ["nubes/a"])
 
