@@ -125,12 +125,22 @@ This will start the TemplateVMs and `nixos-rebuild` them with the new configurat
 
 
 ## Updating 
-In order to update a nube you need to update that nubes `flake.lock`. If you're updating `nixpkgs` or `qixCore` then update the `flake.lock` of the template, since all AppVMs in a cluster are forced onto the template's version of both. Inner configurations must name these two inputs `nixpkgs` and `qixCore` for that to take effect; an AppVM that names them something else keeps its own pin and Nix only warns about it.
-If you don't have write access to the repo containing the `flake.lock` then you can switch to using a local version of the nube config.
+In order to update a nube you need to update that nube's `flake.lock`, and then build it. If you're updating `nixpkgs` or `qixCore` then update the `flake.lock` of the template, since all AppVMs in a cluster are forced onto the template's version of both. Inner configurations must name these two inputs `nixpkgs` and `qixCore` for that to take effect; an AppVM that names them something else keeps its own pin and Nix only warns about it.
+
+For a nube built from a `localFlake`, or from a config vault's `refs/qixos/live`, `qixos-rebuild` can update the `flake.lock` for you:
+
+    qixos-rebuild --flake <realm config> relock
+
+Each flake is locked in a disposable of its own, and the new `flake.lock` is written into your checkout or into the vault's worktree, uncommitted. Nothing is built. Nubes built from anywhere else, a forge or a branch, tag or rev in a vault, are left anone and listed with the reason for why. Update their `flake.lock` where it lives, or switch to a local version of the nube config.
+
+Relocking needs a lock nube, the disposable template each flake is locked in: a nube with a netvm and `templateForDispvms = true`, in a cluster you trust with every flake it locks. It also needs these lines in dom0, in `/etc/qubes/policy.d/55-<admin>.policy`, the first for localFlakes and the other two for a config vault:
+
+    qixos.LockFlakes        * <admin> @dispvm   allow target=@dispvm:<lock nube>
+    qixos.RelockConfigVault * <admin> <vault>   allow
+    qixos.LockFlakes        * <vault> @dispvm   allow target=@dispvm:<lock nube>
+
 Once the `flake.lock` has been updated you pass the `--update` flag to `qixos-rebuild` for either `apply` or `switch`.
 This will update the generated `/var/qixos/template-flake/flake.lock` and `/var/qixos/appvm-flakes/<name>/flake.lock` to point at your updated flake.
-
-TODO: `qixos-rebuild relock` now does the first step for localFlakes and for flakes served from a config vault's `refs/qixos/live`. The CHANGELOG entry has its setup (a lock nube and its dom0 lines).
 
 
 ## Remote and local flakes
