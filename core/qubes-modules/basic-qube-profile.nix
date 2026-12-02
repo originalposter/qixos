@@ -26,10 +26,8 @@
   # Don't use the GRUB 2 boot loader since it conflicts with initScript.enable
   boot.loader.grub.enable = false;
 
-  # In Qubes PVH mode, dom0 controls the kernel cmdline and passes "ro".
-  # The systemd initrd (default since ~mid-2025 nixpkgs) mounts /sysroot
-  # read-only and skips the remount-rw step, so NixOS activation cannot
-  # write /run/current-system. Use the shell-based initrd instead, which
-  # unconditionally remounts root rw before running activation.
-  boot.initrd.systemd.enable = false;
+  # A qube boots dom0's initramfs, never this one, and that runs $toplevel/init. With
+  # the systemd initrd enabled, $toplevel/init is bare systemd and stage 2 never
+  # remounts dom0's read-only root or runs activation.
+  boot.initrd.enable = false;
 }

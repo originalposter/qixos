@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Nubes no longer build a NixOS initrd
+Core sets `boot.initrd.enable = false` where it used to pin the scripted initrd with
+`boot.initrd.systemd.enable = false`, which nixpkgs now warns is deprecated. A qube boots from the kernel and initramfs dom0
+gives it, so the initrd was never used and is no longer built.
+
+- A nube config that sets `boot.initrd.enable = true` now conflicts with core and fails
+  to evaluate.
+
 ### `qixos-rebuild relock` re-locks localFlakes and the flakes a config vault serves
 `qixos-rebuild --flake <outer config> relock` bumps the `flake.lock` of every nube built
 from a `localFlake` or from a config vault's `refs/qixos/live` (qixos-community's
