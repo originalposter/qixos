@@ -163,6 +163,22 @@ def test_a_local_tree_is_shipped_as_git_add_would_record_it(repo):
     assert not [n for n in shipped if n == ".git" or n.startswith(".git/")]
 
 
+def test_a_local_tree_is_shipped_whole_from_a_subdirectory_of_it(repo, monkeypatch):
+    # qixos-rebuild is run from the outer config's dir, inside the tree it ships. Git
+    # takes a cwd inside the work tree as a prefix, and git archive then writes that
+    # subdirectory alone.
+    monkeypatch.chdir(repo / "outer")
+
+    path = tar(repo)
+    try:
+        with tarfile.open(path) as archive:
+            shipped = names(archive)
+    finally:
+        path.unlink()
+
+    assert "nubes/a/flake.nix" in shipped
+
+
 def test_the_checkouts_own_git_config_runs_nothing(repo, tmp_path_factory):
     # A checkout copied onto the admin brings its .git/config, and whoever wrote that
     # chose the commands in it that git runs.

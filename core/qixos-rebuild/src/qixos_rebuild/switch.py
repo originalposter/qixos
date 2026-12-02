@@ -99,6 +99,10 @@ def _archive_worktree(root: Path, out):
     # Through an empty git dir of our own, with no system or user config: a checkout copied
     # onto the admin brings its .git/config, whose commands `add -A` would run
     # (core.fsmonitor, filters). So a file force-added despite .gitignore stays here too.
+    #
+    # Run from root: qixos-rebuild's cwd is usually the outer config's dir inside the
+    # tree, git takes a cwd inside the work tree as a prefix, and git archive then writes
+    # that subdirectory alone.
     with tempfile.TemporaryDirectory() as d:
         no_config = {**os.environ, "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull}
         git_dir = os.path.join(d, "git")
@@ -109,9 +113,9 @@ def _archive_worktree(root: Path, out):
             "GIT_WORK_TREE": str(root),
             "GIT_INDEX_FILE": os.path.join(d, "index"),
         }
-        subprocess.run(["git", "add", "-A"], env=env, check=True)
-        tree = subprocess.check_output(["git", "write-tree"], env=env, text=True).strip()
-        subprocess.run(["git", "archive", "--format=tar", tree], env=env, stdout=out, check=True)
+        subprocess.run(["git", "add", "-A"], cwd=root, env=env, check=True)
+        tree = subprocess.check_output(["git", "write-tree"], cwd=root, env=env, text=True).strip()
+        subprocess.run(["git", "archive", "--format=tar", tree], cwd=root, env=env, stdout=out, check=True)
 
 
 def switch_protocol(tmpl_name: str, blob: ProtocolJson, tardirs: list[Path]):
