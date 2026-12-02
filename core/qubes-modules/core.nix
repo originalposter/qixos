@@ -150,6 +150,9 @@ in
         # adding to system packages will cause their xdg autostart files to be picked up
         environment.systemPackages = [
           qubes-core-agent-linux
+          # Every nube: nix runs git for any git input a flake has, and a config vault,
+          # a localFlake or a template's own flake is a git repo.
+          pkgs.git
         ];
         services.udev.packages = [
           pkgs.qubes-linux-utils

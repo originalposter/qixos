@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Every nube has git
+`git` is now part of every nube's system packages, and `qixos-rebuild`, `qixos.Switch`
+and `qixos.LockFlakes` carry their own. A template, a lock nube or an admin no longer
+needs it in its own config for a `localFlake`, a config vault or a flake with git inputs
+to build.
+
 ### Nubes no longer build a NixOS initrd
 Core sets `boot.initrd.enable = false` where it used to pin the scripted initrd with
 `boot.initrd.systemd.enable = false`, which nixpkgs now warns is deprecated. A qube boots from the kernel and initramfs dom0
