@@ -1,4 +1,5 @@
 {
+  lib,
   git,
   nixos-rebuild,
   python3Packages,
@@ -28,9 +29,13 @@ let
       flake8 --ignore E501,W503 src/ tests/
       ${extraChecks}
     '';
+    # git for all of them: qixos-rebuild finds a localFlake by its git root, qixos-switch
+    # makes a local repo into a git repo for nix, and nix itself runs git for every git
+    # input the other two lock or build.
     postFixup = ''
-      wrapProgram $out/bin/qixos-switch \
-        --prefix PATH : ${nixos-rebuild}/bin
+      for prog in $out/bin/*; do
+        wrapProgram "$prog" --prefix PATH : ${lib.makeBinPath [ nixos-rebuild git ]}
+      done
     '';
   };
 in
