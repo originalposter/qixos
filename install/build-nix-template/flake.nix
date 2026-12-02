@@ -2,7 +2,7 @@
   description = "nixos templatevm configurations";
 
   inputs = {
-    nixpkgs.url = "nixpkgs/nixos-unstable";
+    nixpkgs.url = "nixpkgs/nixos-26.11";
   };
 
   outputs = {
