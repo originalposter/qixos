@@ -64,8 +64,7 @@ stdenv.mkDerivation rec {
 
     substituteInPlace "$out/etc/xdg/autostart/qrexec-policy-agent.desktop" --replace '/usr/lib/qubes/qrexec-policy-agent-autostart' "$out/lib/qubes/qrexec-policy-agent-autostart"
 
-    # Nothing runs it: libqrexec execs a service itself (exec_qubes_rpc2), and its
-    # /usr paths are wrong here anyway.
+    # Nothing runs it: libqrexec execs a service itself (exec_qubes_rpc2).
     rm "$out/lib/qubes/qubes-rpc-multiplexer"
 
     rm -rf $out/usr

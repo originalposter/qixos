@@ -79,10 +79,8 @@ in
         # that across its content processes: clone() returns EAGAIN and thread creation
         # fails somewhere that does not check for it.
         systemd.user.settings.Manager.DefaultTasksMax = "infinity";
-        # The kernel's own threads-max is derived from boot memory the same way and caps
-        # what TasksMax=infinity allows. The value is upstream's (misc/20-qubes-core.conf
-        # in the agent, under usr/lib where NixOS does not look); set here so a live
-        # switch applies it.
+        # The kernel's own threads-max caps what TasksMax=infinity allows. Upstream's value,
+        # from the agent's misc/20-qubes-core.conf, which NixOS would not read from usr/lib.
         boot.kernel.sysctl."kernel.threads-max" = 51200;
 
         fileSystems = {
@@ -184,11 +182,9 @@ in
           };
         };
 
-        # mount-dirs.sh only mounts /rw and initialises /rw/home; under systemd it leaves
-        # /home and /usr/local to the package's home.mount and usr-local.mount, which
-        # nothing wants on its own. This unit Requires= both and then bind-mounts the
-        # qubes-bind-dirs.d entries, so enabling it is what mounts /home. Upstream enables
-        # it from its systemd preset, which NixOS does not apply. A unit that needs /home
+        # mount-dirs.sh only mounts /rw. /home and /usr/local are the agent's home.mount and
+        # usr-local.mount, which this unit Requires=, so enabling it is what mounts them;
+        # upstream does that by preset, which NixOS does not apply. A unit that needs /home
         # orders after home.mount or this one, not after qubes-mount-dirs.
         systemd.services.qubes-bind-dirs = {
           wantedBy = ["multi-user.target"];

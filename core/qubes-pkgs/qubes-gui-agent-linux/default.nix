@@ -256,8 +256,7 @@ resholve.mkDerivation rec {
 
   postFixup = ''
     # set the qrexec service path and override PATH so that we can
-    # launch programs similar to the user from a login shell. The fork server execs a
-    # service directly (libqrexec's exec_qubes_rpc2); there is no multiplexer to point at.
+    # launch programs similar to the user from a login shell
     makeWrapper "${qubes-core-qrexec}/bin/qrexec-fork-server" "$out/bin/qrexec-fork-server" \
       --run "export QREXEC_SERVICE_PATH=\$(${systemd}/bin/systemctl cat qubes-qrexec-agent.service | ${gnugrep}/bin/grep -Po '(?<=QREXEC_SERVICE_PATH=)[^\"\n]*')" \
       --set PATH "/run/wrappers/bin:/home/user/.nix-profile/bin:/nix/profile/bin:/home/user/.local/state/nix/profile/bin:/etc/profiles/per-user/user/bin:/nix/var/nix/profiles/default/bin:/run/current-system/sw/bin"

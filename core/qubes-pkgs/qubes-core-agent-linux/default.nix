@@ -236,9 +236,8 @@ in
           substituteInPlace "$out/$path" --replace '/usr/lib/qubes/init/functions' "functions"
         done
 
-        # qubes-early-vm-config.sh sets the hostname with `hostname` behind
-        # `[ -f /usr/bin/hostname ]`, a path test resholve leaves alone; its fallback
-        # writes /etc/hostname, a store symlink here, and fails every boot.
+        # A path test resholve leaves alone; the fallback writes /etc/hostname, a store
+        # symlink here.
         substituteInPlace "$out/lib/qubes/init/qubes-early-vm-config.sh" \
           --replace-fail '[ -f /usr/bin/hostname ]' '[ -f ${nettools}/bin/hostname ]'
 
@@ -264,9 +263,8 @@ in
         rm "$out/etc/qubes-rpc/qubes.VMExec"
         # also remove VMExecGUI since it points to VMExec and will be a dangling link
         rm "$out/etc/qubes-rpc/qubes.VMExecGUI"
-        # VMRootExec is `exec /usr/bin/qubes-vmexec`, a path that does not exist here, and
-        # dom0 only calls it once a qube advertises supported-rpc.qubes.VMRootExec, which
-        # nothing on a nube does (that needs post-install.d to run).
+        # VMRootExec is `exec /usr/bin/qubes-vmexec`, a path that does not exist here; dom0
+        # only calls it once a qube advertises supported-rpc.qubes.VMRootExec, which none does.
         rm "$out/etc/qubes-rpc/qubes.VMRootExec" "$out/etc/qubes/rpc-config/qubes.VMRootExec"
 
         mv "$out/usr/bin/qubes-vmexec" "$out/bin/"
