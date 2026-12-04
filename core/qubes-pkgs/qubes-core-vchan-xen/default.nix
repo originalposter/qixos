@@ -10,13 +10,13 @@
 }:
 stdenv.mkDerivation rec {
   pname = "qubes-core-vchan-xen";
-  version = "4.2.4";
+  version = "4.2.8";
 
   src = fetchFromGitHub {
     owner = "QubesOS";
     repo = pname;
     rev = "v${version}";
-    hash = "sha256-O7i5zK7S+d/O8oPMvm6szNR1Xq6qSBNE2+uFI/1mDEg=";
+    hash = "sha256-8pwVGYhaHTcvSHlF2wS+XyiHon8q5tmO72YDnoyfZVk=";
   };
 
   buildInputs = [xen];

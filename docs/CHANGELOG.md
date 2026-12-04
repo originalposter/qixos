@@ -2,6 +2,33 @@
 
 ## Unreleased
 
+### Qubes agents follow the Qubes 4.3 release branch
+Every nube's Qubes packages are now the newest tags of upstream's release4.3 branch, the
+one a Qubes 4.3 dom0 runs: core-agent 4.3.48, qrexec 4.3.15, gui-agent 4.3.21, qubesdb
+4.3.3, linux-utils 4.3.19, usb-proxy 4.3.7, vchan 4.2.8 and admin-client 4.3.36. qrexec
+and qubesdb cross over from the 4.2 line, so a nube now speaks dom0's own qrexec
+protocol version instead of being talked down to.
+
+- Every qrexec service's stderr is also sent to the journal, tagged
+  `<service>+<argument>-<calling qube>`, so `journalctl -t 'qixos.Switch+-qixos-admin'`
+  on a template shows what a switch printed.
+- `/home` and `/usr/local` are mounted by the agent's own `home.mount` and
+  `usr-local.mount`, pulled in by `qubes-bind-dirs.service`, rather than by core's fstab
+  entries. `qubes-mount-dirs.service` now only guarantees `/rw`: a unit that needs `/home`
+  orders after `home.mount` or `qubes-bind-dirs.service`, and one with
+  `DefaultDependencies=no` that still orders after `qubes-mount-dirs` can run before
+  `/home` is mounted.
+- The kernel's `threads-max` is raised to 51200 by upstream's `20-qubes-core.conf`, the
+  same remedy as core's `DefaultTasksMax=infinity` one level down.
+- qubesdb offers a second, read-only socket at `/var/run/qubes/qubesdb.ro.sock`; the
+  read-write one keeps its name and permissions.
+- A management nube has to boot this core before a `qixos-rebuild` built from it can
+  reach dom0: the `qrexec-client-vm` it carries speaks qrexec protocol 4, which the 4.2
+  agent still running in that nube refuses. The symptom is `admin.vm.List` failing with
+  `Connection reset by peer` while the nube's journal says "Invalid request received from
+  qrexec-client-vm, is it outdated?". Switch the admin's own configuration and reboot it
+  before the first apply.
+
 ### Pin nixpkgs to version 26.11 and bump it
 Switch the repo flake and install flake to follow nixpkgs-26.11 and also bump their flake.lock.
 

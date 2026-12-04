@@ -8,14 +8,14 @@
 }:
 
 stdenv.mkDerivation rec {
-  version = "4.3.34";
+  version = "4.3.36";
   pname = "qubes-core-admin-client";
 
   src = fetchFromGitHub {
     owner = "QubesOS";
     repo = "qubes-core-admin-client";
     rev = "v${version}";
-    hash = "sha256-t1bv1XAPJNVbBbQUq95IybY9hrbJmHXVz70pHt5fmgU=";
+    hash = "sha256-/A6Eg3WhFORWrfxzVs9yjfw6Q1uSOxstanqIKhoNNRc=";
   };
 
   nativeBuildInputs = [ makeWrapper python3 ] ++ (with python3Packages; [

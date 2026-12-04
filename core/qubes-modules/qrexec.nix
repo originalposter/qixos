@@ -81,8 +81,22 @@ in
         after = ["systemd-modules-load.service" "xendriverdomain.service" "systemd-user-sessions.service"];
         environment = {
           QREXEC_SERVICE_PATH = "/etc/qubes-rpc";
-          QREXEC_MULTIPLEXER_PATH = "${pkgs.qubes-core-qrexec}/lib/qubes/qubes-rpc-multiplexer";
+          # By default the agent also searches /run/qubes/rpc-config and
+          # /usr/local/etc/qubes/rpc-config for a service's settings, and a setting there
+          # includes force-user. /run/qubes is group-qubes writable (qubes-sysinit.sh, so
+          # the user's own sockets can live there) and /usr/local is /rw/usrlocal, so
+          # either lets the user, or whatever runs as the user, hand a service to root
+          # at its next call. Qubes does not defend user against root inside a VM;
+          # core does not need to open that door either. The agent is the only process
+          # that loads these (agent/qrexec-agent.c), and it honours this override like
+          # the one above.
+          QUBES_RPC_CONFIG_PATH = "/etc/qubes/rpc-config";
         };
+        # The agent copies every service's stderr to a `logger` child it finds on PATH
+        # (libqrexec/open_logger.c). NixOS gives a unit coreutils, findutils, grep, sed
+        # and systemd, not util-linux, and without logger that child exits before
+        # reading, leaving the service to write stderr into a pipe nobody reads.
+        path = [pkgs.util-linux];
 
         serviceConfig = {
           Type = "notify";

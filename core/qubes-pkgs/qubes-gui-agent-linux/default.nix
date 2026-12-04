@@ -45,19 +45,21 @@
   xorgserver,
   libXdamage,
   libXcomposite,
+  libXcursor,
+  dbus,
   xrandr,
   utilmacros,
   zenity,
 }:
 resholve.mkDerivation rec {
-  version = "4.3.15";
+  version = "4.3.21";
   pname = "qubes-gui-agent-linux";
 
   src = fetchFromGitHub {
     owner = "QubesOS";
     repo = pname;
     rev = "v${version}";
-    hash = "sha256-6DWsJRZkogeQRhSM9S6YyKxsv/jTzwXLjzrZsuBhRT4=";
+    hash = "sha256-XQcoN/xod32bd0SlasiC5+SQt/WgbDQvrCmPmUKswJc=";
   };
 
   nativeBuildInputs =
@@ -105,11 +107,18 @@ resholve.mkDerivation rec {
     ++ [
       libXcomposite
       libXdamage
+      # The agent matches unnamed cursors by their image, through Xcursor.
+      libXcursor
       xinit
       xrandr
       xprop
       xsetroot
     ];
+
+  # resholve runs stdenv's fixup twice, here and on its copy, and the hook that moves
+  # lib/systemd/user to share/ fails the second time on the symlink it left. Skipping it
+  # here leaves the copy's pass to do it once; NixOS follows the symlink.
+  dontMoveSystemdUserUnits = true;
 
   postPatch = ''
     rm -f pulse/pulsecore
@@ -212,6 +221,9 @@ resholve.mkDerivation rec {
         "${qubes-core-agent-linux}/lib/qubes/init/functions"
         bash
         coreutils
+        # qubes-session syncs the session's environment into the user manager and dbus
+        # with dbus-update-activation-environment.
+        dbus
         gnused
         qubes-core-qubesdb
         systemd
@@ -243,11 +255,11 @@ resholve.mkDerivation rec {
   };
 
   postFixup = ''
-    # set the qrexec paths and override PATH so that we can
-    # launch programs similar to the user from a login shell
+    # set the qrexec service path and override PATH so that we can
+    # launch programs similar to the user from a login shell. The fork server execs a
+    # service directly (libqrexec's exec_qubes_rpc2); there is no multiplexer to point at.
     makeWrapper "${qubes-core-qrexec}/bin/qrexec-fork-server" "$out/bin/qrexec-fork-server" \
       --run "export QREXEC_SERVICE_PATH=\$(${systemd}/bin/systemctl cat qubes-qrexec-agent.service | ${gnugrep}/bin/grep -Po '(?<=QREXEC_SERVICE_PATH=)[^\"\n]*')" \
-      --set QREXEC_MULTIPLEXER_PATH "${qubes-core-qrexec}/lib/qubes/qubes-rpc-multiplexer" \
       --set PATH "/run/wrappers/bin:/home/user/.nix-profile/bin:/nix/profile/bin:/home/user/.local/state/nix/profile/bin:/etc/profiles/per-user/user/bin:/nix/var/nix/profiles/default/bin:/run/current-system/sw/bin"
 
   '';

@@ -19,7 +19,7 @@
   qubes-core-qubesdb,
   xen,
 }: let
-  version = "4.3.3";
+  version = "4.3.19";
   name = "qubes-linux-utils";
   resholved = resholve.mkDerivation rec {
     inherit version;
@@ -29,7 +29,7 @@
       owner = "QubesOS";
       repo = name;
       rev = "v${version}";
-      hash = "sha256-XHx1wt2whMQC+TUc2U97KCOJ8memT6cH0BAp2zxYQyQ=";
+      hash = "sha256-GWo/AxETIDBsDMvn18zhz44cBLj6Xrdn/rdLnsTT+u8=";
     };
 
     nativeBuildInputs =
@@ -63,14 +63,15 @@
       make all
     '';
 
-    # FIXME need to sub and move qubes-meminfo-writer
+    # qmemman installs meminfo-writer under BINDIR, and anything left under $out/usr is
+    # deleted below, so BINDIR has to be given here.
     installPhase = ''
       make install \
           PYTHON_PREFIX_ARG="--prefix ." \
           DESTDIR="$out" \
           LIBDIR=/lib \
           SYSLIBDIR=/lib \
-          SBINDIR=/bin \
+          BINDIR=/bin \
           SCRIPTSDIR=/lib/qubes \
           INCLUDEDIR=/include
 
