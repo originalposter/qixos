@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+### Pin nixpkgs to version 26.11 and bump it
+
 ### Every nube has git
 `git` is now part of every nube's system packages, and `qixos-rebuild`, `qixos.Switch`
 and `qixos.LockFlakes` carry their own. A template, a lock nube or an admin no longer
