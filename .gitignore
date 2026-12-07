@@ -6,3 +6,6 @@ __pycache__/
 
 # pytest's record of node ids and which tests failed last, for --lf and --ff.
 .pytest_cache/
+
+# mdbook build output of the manual.
+docs/manual/book/

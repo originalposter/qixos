@@ -17,7 +17,7 @@ Make sure you are comfortable with the implications of those. This path is offer
 Paranoid and curious users are encouraged to follow the manual install path.
 
 ### Copying to dom0
-The installation file can be found at `install/install.sh`.
+The installation file can be found at `install/install.sh` in the [qixos repository](https://github.com/originalposter/qixos).
 The file may be copied by running in dom0:
 ```
 qvm-run -p <name of vm containing install.sh> "cat /home/user/path/to/install.sh" > dom0_qixos_install.sh
@@ -29,7 +29,7 @@ You should check that the `sha256 sum` of the file is `5f99bae1a19168352590aff35
 sha256sum dom0_qixos_install.sh
 ```
 
-Below is a signature that this is indeed the hash. The public key can be found in the root README.md
+Below is a signature that this is indeed the hash. The public key can be found in `README.md` at the root of the qixos repository.
 ```
 -----BEGIN PGP SIGNED MESSAGE-----
 Hash: SHA512
@@ -54,6 +54,23 @@ If you run the script another time it will skip all steps for which it finds suc
 
 The script starts by setting some configurable bash variables. You can change these to various values if you
 know what you are doing.
+- `CURRENT_VERSION` (`v0.2.0`): the tag of qixos and qixos-community the install fetches.
+- `COMPLETED_INSTALL_STEPS_DIR` (`/var/lib/qixos-install`): where finished steps are recorded.
+- `NIX_BUILD_QUBE_NAME` and `NIX_INSTALL_QUBE_NAME` (`temporary-qixos-nix-build`, `temporary-qixos-nix-install`):
+the two temporary qubes.
+- `INSTALLATION_VMS_TEMPLATE` (`fedora-43-xfce`): the template the temporary qubes are created from.
+It has to be a Fedora template, since step 4 installs a package with `dnf`.
+- `QIXOS_ADMIN_NAME` (`qixos-admin`): the name of the admin qube.
+- `QIXOS_ADMIN_FLAKE` (the `qixos-admin` config in qixos-community at `CURRENT_VERSION`): the flake the admin is
+built from. It must be reachable without credentials.
+- `QIXOS_ADMIN_POLICY_FILE` (`/etc/qubes/policy.d/55-<admin name>.policy`): where the admin's policy is written.
+The number decides where it falls in policy evaluation order.
+- `QIXOS_ADMIN_POLICY`: the admin's policy itself. A wrong change here can give the admin control over qubes
+outside its realm.
+
+`QIXOS_ADMIN_NAME` and `QIXOS_ADMIN_FLAKE` can also be set from the environment, for example
+`sudo QIXOS_ADMIN_NAME=qixos-admin-test ./dom0_qixos_install.sh`. Changing any of the others means editing the script,
+which changes its hash, so verify the hash before you edit it.
 
 ### Running installation script
 Assuming the script is called `dom0_qixos_install.sh` you can install qixos by running the following in dom0:
@@ -114,10 +131,10 @@ None of the permissions allow for writing to the larger system.
 However you should look over the policies yourself to verify that this is indeed true.
 
 You may read about how qubes RPC policies work in this guide:
-https://doc.qubes-os.org/en/latest/developer/services/qrexec.html#policy-files
+<https://doc.qubes-os.org/en/latest/developer/services/qrexec.html#policy-files>
 
 You may also read about the admin RPC specifically here:
-https://doc.qubes-os.org/en/latest/developer/services/admin-api.html
+<https://doc.qubes-os.org/en/latest/developer/services/admin-api.html>
 
 The quick understanding of how a policy works is that each lines takes the following
 form:
