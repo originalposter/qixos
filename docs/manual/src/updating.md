@@ -1,0 +1,75 @@
+# Updating
+
+A nube changes only when its locks do. The software in a template family comes from the
+nixpkgs revision in the template's `flake.lock`, and the family's AppVMs follow the
+template's `nixpkgs` and `qixCore`. Every other input, such as a repo of shared modules, is
+pinned in each nube config's own `flake.lock`. Updating means moving those locks and then
+switching.
+
+## Re-locking local and vault configs
+
+For nube configs built from a `localFlake` or from a [config vault](config-vaults.md)'s
+`refs/qixos/live`, the admin does it for you:
+
+```
+qixos-rebuild --flake .#mine relock
+qixos-rebuild --flake .#mine switch --update
+```
+
+`relock` updates the `flake.lock` of each of those nube configs, and `switch --update` then
+builds them. It prints which nube configs it re-locked and, for every other one, why it
+left it alone. If a nube config uses another flake in the same repo through a `path:`
+input, that flake's own `flake.lock` is not re-locked.
+
+This is done in disposables for security. Locking a flake means running Nix on it and
+fetching whatever its inputs name, and [evaluation](security-model.md#evaluation-build-and-activation-times)
+is not safe to run on code you don't trust. The admin controls your whole realm and a vault
+holds your configs, so neither runs Nix on a nube config. Instead each flake is sent to a
+fresh disposable of its own, which fetches the inputs, works out the new lock and sends back
+only that. The lock is checked before it is written, and a malicious flake can attack only
+that disposable, which is thrown away afterwards, not the admin or the vault. The cost is
+speed: every flake starts a disposable and fetches its inputs from scratch.
+
+### Setting it up
+
+The disposables come from a lock nube: a nube with a netvm and
+`templateForDispvms = true`, in any template family whose template you trust, since that
+template's Nix works out every lock. Then allow the admin to start them, in a file under
+`/etc/qubes/policy.d/` in dom0:
+
+```
+qixos.LockFlakes * qixos-admin @dispvm allow target=@dispvm:<lock nube>
+```
+
+A config vault needs two more lines, which [Config vaults](config-vaults.md) gives.
+
+## Remote configs
+
+`relock` leaves nube configs on a forge alone, since their lock lives in their own repo.
+
+- For your own repo, update the lock there, for example with `nix flake update`, and push.
+- For one pinned to a tag, change `ref` in the realm config to a newer tag.
+- For one following a branch, there is nothing to change.
+
+Then `qixos-rebuild --flake .#mine switch --update` fetches the new revision and builds it.
+
+## QixOS core
+
+`qixCore` is an input like any other, so a template family moves to a new QixOS core when
+its template's lock does. For a pin like `?ref=refs/tags/v0.2.0`, change the tag first,
+then relock or update as above.
+
+A template runs the `qixos.Switch` its last switch installed. When the new core changes the
+switch itself, the first switch installs it and builds the AppVMs with the old one, so
+switch twice.
+
+The admin and the seed template don't update with the realm. The admin keeps the
+`qixos-rebuild` its install built. To move it, run this in the admin with the admin config
+the install used, at the new tag, and restart it:
+
+```
+sudo nixos-rebuild boot --flake "git+https://github.com/originalposter/qixos-community?ref=refs/tags/<tag>&dir=users/op/nubes/standalones/qixos-admin#default"
+```
+
+A new template family starts on the seed template's `qixos.Switch`, so while the seed
+template is behind, a new family needs the second switch too.

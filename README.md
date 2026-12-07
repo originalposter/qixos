@@ -15,7 +15,7 @@ To see how to install QixOS look in [`install/INSTALL.md`](install/INSTALL.md).
 # Where can I read more?
 - [VISION](docs/VISION.md) - lays out the high-level vision of the project and talks about what QixOS can achieve.
 - [DESIGN](docs/DESIGN.md) - describes the design of the system, the architecture, the tradeoffs and the reasoning.
-- [USER GUIDE](docs/USER_GUIDE.md) - quick guide for how to use the basic flows on QixOS
+- [USER MANUAL](docs/manual/src/SUMMARY.md) - how to use QixOS, as an mdbook. `nix build .#manual` builds it as a site
 - [INSTALLATION GUIDE](install/INSTALL.md) - installation guide
 
 # Repository layout

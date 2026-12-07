@@ -146,6 +146,18 @@
     };
 
     packages.x86_64-linux = {
+      # The user manual as a static site, for hosting. INSTALL.md comes along because the
+      # book includes it from where it lives, beside install.sh.
+      manual = pkgs.runCommand "qixos-manual" {
+        nativeBuildInputs = [ pkgs.mdbook ];
+        src = nixpkgs.lib.fileset.toSource {
+          root = ./.;
+          fileset = nixpkgs.lib.fileset.unions [ ./docs/manual ./install/INSTALL.md ];
+        };
+      } ''
+        mdbook build "$src/docs/manual" -d "$out"
+      '';
+
       inherit (corePkgs)
         qubes-gui-common
         qubes-core-vchan-xen
