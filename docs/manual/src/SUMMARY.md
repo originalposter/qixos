@@ -30,7 +30,7 @@
 
 # Patterns
 
-- [Backups]()
+- [Backups](backups.md)
 - [Split SSH]()
 - [Config vaults](config-vaults.md)
 - [Test realms]()
