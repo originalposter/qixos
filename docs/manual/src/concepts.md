@@ -96,7 +96,11 @@ The nube config for `browser`, cut down to one package:
 
 The template's looks the same, except that it also has a `nixpkgs` input. When the template
 builds an AppVM it overrides the AppVM's `nixpkgs` and `qixCore` inputs to follow its own,
-so the whole family runs the template's versions of both, whatever the AppVM's flake pins:
+so the whole family runs the template's versions of both, whatever the AppVM's flake pins.
+This only works for inputs named exactly `nixpkgs` and `qixCore`. An AppVM that names them
+anything else keeps its own pin, and Nix only prints a warning.
+
+The template's nube config:
 
 ```nix
 qixosTemplateConfigurations.default = qixCore.lib.mkNubeTemplate { inherit nixpkgs; } {
