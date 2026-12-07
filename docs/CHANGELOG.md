@@ -24,6 +24,10 @@ The Qubes packages in every nube now match a Qubes 4.3 dom0.
 - **Migration:** update the nubes first by updating the each templates `flake.lock` and running
   `qixos-rebuild apply`, then `nixos-rebuild` the admin and reboot it.
 
+### Core no longer refuses a nixpkgs release
+Core used to fail a nube's evaluation unless its nixpkgs reported release 26.11. That
+check is gone, and so is the `services.qubes.core.allowUnsupportedNixpkgs` option.
+
 ### Pin nixpkgs to version 26.11 and bump it
 Switch the repo flake and install flake to follow nixpkgs-26.11 and also bump their flake.lock.
 

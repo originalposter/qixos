@@ -32,10 +32,10 @@
       mkNubeStandalone = import ./core/qixos-nix-libs/make-nube-template.nix { qixosCore = self; };
     };
 
-    # Core's modules are evaluated against whatever nixpkgs a nube pins, so the releases
-    # construct-qix-core-modules.nix claims to support are checked here rather than
-    # asserted and hoped for. Forcing drvPath evaluates the whole module system without
-    # building any of it, which is where a renamed or removed option surfaces.
+    # Core's modules are evaluated against whatever nixpkgs a nube pins, and this checks
+    # them against the one this flake pins. Forcing drvPath evaluates the whole module
+    # system without building any of it, which is where a renamed or removed option
+    # surfaces.
     checks.${system} = {
       coreModulesEvaluate =
         let
