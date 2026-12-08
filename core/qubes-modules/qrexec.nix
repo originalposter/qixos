@@ -81,8 +81,15 @@ in
         after = ["systemd-modules-load.service" "xendriverdomain.service" "systemd-user-sessions.service"];
         environment = {
           QREXEC_SERVICE_PATH = "/etc/qubes-rpc";
-          QREXEC_MULTIPLEXER_PATH = "${pkgs.qubes-core-qrexec}/lib/qubes/qubes-rpc-multiplexer";
+          # By default the agent also searches /run/qubes/rpc-config and
+          # /usr/local/etc/qubes/rpc-config, and a setting includes force-user. /run/qubes
+          # is group-qubes writable and /usr/local is /rw/usrlocal, so either lets the user
+          # hand a service to root. Only the agent loads these (agent/qrexec-agent.c).
+          QUBES_RPC_CONFIG_PATH = "/etc/qubes/rpc-config";
         };
+        # The agent copies each service's stderr to a `logger` it finds on PATH
+        # (libqrexec/open_logger.c); without one the service writes into a pipe nobody reads.
+        path = [pkgs.util-linux];
 
         serviceConfig = {
           Type = "notify";

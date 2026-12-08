@@ -18,13 +18,13 @@
 }:
 resholve.mkDerivation rec {
   pname = "qubes-usb-proxy";
-  version = "1.3.2";
+  version = "4.3.7";
 
   src = fetchFromGitHub {
     owner = "QubesOS";
     repo = "qubes-app-linux-usb-proxy";
     rev = "v${version}";
-    hash = "sha256-VyHDFKO0jaCeOkLWubfXOBw+PVHvPwq6iNqSYmFWOR0=";
+    hash = "sha256-/u19HwoLPa46Pm0VICoLZ04dc/FKZxghN9RuMVeo+uk=";
   };
 
   buildInputs = [

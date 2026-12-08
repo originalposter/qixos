@@ -4,10 +4,9 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 {
   lib,
+  stdenv,
   fetchFromGitHub,
-  resholve,
   bash,
-  coreutils,
   glibc,
   lsb-release,
   pam,
@@ -16,17 +15,16 @@
   python3,
   python3Packages,
   qubes-core-vchan-xen,
-  util-linux,
 }:
-resholve.mkDerivation rec {
+stdenv.mkDerivation rec {
   pname = "qubes-core-qrexec";
-  version = "4.2.25";
+  version = "4.3.15";
 
   src = fetchFromGitHub {
     owner = "QubesOS";
     repo = pname;
     rev = "v${version}";
-    hash = "sha256-+iS13bwyi/C79pgjwEaJUGFtb+Z2y47y720wpnVfE20=";
+    hash = "sha256-DrgJFtPb1YHieDffs3RD24hjxcX347eZlaZNO/3/MXk=";
   };
 
   nativeBuildInputs = [
@@ -54,7 +52,6 @@ resholve.mkDerivation rec {
   # - need to rewrite lib/qubes-qrexec-policy-agent autostart ( `exec qrexec-policy-agent "$@"` )
   # - need to add qubes-qrexec-agent.service service
   # - need to rewrite /etc/qubes-rpc in a few places
-  # - subs in qubes-rpc-multiplexer
 
   installPhase = ''
     make install-base DESTDIR=$out PREFIX=/ PYTHON_PREFIX_ARG="--prefix ." LIBDIR="/lib" SYSLIBDIR="/lib"
@@ -67,16 +64,11 @@ resholve.mkDerivation rec {
 
     substituteInPlace "$out/etc/xdg/autostart/qrexec-policy-agent.desktop" --replace '/usr/lib/qubes/qrexec-policy-agent-autostart' "$out/lib/qubes/qrexec-policy-agent-autostart"
 
+    # Nothing runs it: libqrexec execs a service itself (exec_qubes_rpc2).
+    rm "$out/lib/qubes/qubes-rpc-multiplexer"
+
     rm -rf $out/usr
   '';
-
-  solutions = {
-    default = {
-      scripts = ["lib/qubes/qubes-rpc-multiplexer"];
-      interpreter = "none";
-      inputs = [coreutils util-linux];
-    };
-  };
 
   meta = with lib; {
     description = "The Qubes qrexec files (qube side)";

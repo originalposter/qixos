@@ -65,6 +65,9 @@
     "lib/qubes/init/mount-dirs.sh"
     "lib/qubes/init/setup-rwdev.sh"
     "lib/qubes/init/bind-dirs.sh"
+    # dom0 (core-admin, qubes/vm/mix/net.py) calls this as root on a netvm after a
+    # deferred netvm change, with a 10s timeout, and the script sources `functions`.
+    "etc/qubes-rpc/qubes.WaitForNetworkUplink"
   ];
   scripts =
     scripts_using_functions
@@ -73,6 +76,8 @@
       "etc/qubes-rpc/qubes.ResizeDisk"
       "etc/qubes-rpc/qubes.VMShell"
       "etc/qubes-rpc/qubes.WaitForSession"
+      # dom0 (core-admin, qubes/vm/dispvm.py) waits on this in a preloaded disposable.
+      "etc/qubes-rpc/qubes.WaitForRunningSystem"
       "lib/qubes/init/functions"
       "lib/qubes/init/setup-rw.sh"
       "lib/qubes/init/resize-rootfs-if-needed.sh"
@@ -81,7 +86,7 @@
     ];
 in
   resholve.mkDerivation rec {
-    version = "4.3.5";
+    version = "4.3.48";
     pname = "qubes-core-agent-linux";
 
     #PKG_CONFIG_SYSTEMD_SYSTEMDSYSTEMUNITDIR = "${placeholder "out"}/lib/systemd/system";
@@ -90,7 +95,7 @@ in
       owner = "QubesOS";
       repo = "qubes-core-agent-linux";
       rev = "v${version}";
-      hash = "sha256-ff+L1t6TYCD9S6iyCebZlIuYP0oHnUcQiSdOJ1YHSQw=";
+      hash = "sha256-g8WjsPvGHgLYCCXWpqXKZpUt8AJkDZi7WrYo37t/ers=";
     };
 
     nativeBuildInputs =
@@ -231,7 +236,14 @@ in
           substituteInPlace "$out/$path" --replace '/usr/lib/qubes/init/functions' "functions"
         done
 
-        substituteInPlace "$out/lib/qubes/init/bind-dirs.sh" --replace "for source_folder in /usr/lib/qubes-bind-dirs.d /etc/qubes-bind-dirs.d /rw/config/qubes-bind-dirs.d ; do" "for source_folder in $out/lib/qubes-bind-dirs.d /rw/config/qubes-bind-dirs.d ; do"
+        # A path test resholve leaves alone; the fallback writes /etc/hostname, a store
+        # symlink here.
+        substituteInPlace "$out/lib/qubes/init/qubes-early-vm-config.sh" \
+          --replace-fail '[ -f /usr/bin/hostname ]' '[ -f ${nettools}/bin/hostname ]'
+
+        # Where bind-dirs.sh looks for its .conf files; the cron one installed above lives
+        # in this package rather than /usr/lib.
+        substituteInPlace "$out/lib/qubes/init/bind-dirs.sh" --replace-fail '"/usr/lib/qubes-bind-dirs.d"' "\"$out/lib/qubes-bind-dirs.d\""
 
         # Install systemd script allowing to automount /lib/modules
         # install -m 644 "archlinux/PKGBUILD.qubes-ensure-lib-modules.service" "$out/usr/lib/systemd/system/qubes-ensure-lib-modules.service"
@@ -251,6 +263,9 @@ in
         rm "$out/etc/qubes-rpc/qubes.VMExec"
         # also remove VMExecGUI since it points to VMExec and will be a dangling link
         rm "$out/etc/qubes-rpc/qubes.VMExecGUI"
+        # VMRootExec is `exec /usr/bin/qubes-vmexec`, a path that does not exist here; dom0
+        # only calls it once a qube advertises supported-rpc.qubes.VMRootExec, which none does.
+        rm "$out/etc/qubes-rpc/qubes.VMRootExec" "$out/etc/qubes/rpc-config/qubes.VMRootExec"
 
         mv "$out/usr/bin/qubes-vmexec" "$out/bin/"
         ${lib.optionalString enableNetworking ''
@@ -359,7 +374,6 @@ in
           "/bin/bash" = true;
           "/usr/bin/qubes-vmexec" = true;
           "/usr/bin/qubesdb-read" = true;
-          "/usr/lib/qubes/init/bind-dirs.sh" = true;
           "/usr/lib/qubes/init/setup-rw.sh" = true;
           "/usr/lib/qubes/init/setup-rwdev.sh" = true;
           "/usr/lib/qubes/qubes-setup-dnat-to-ns" = true;
@@ -406,6 +420,10 @@ in
         keep = {
           source = ["$file_name"];
           "$rc" = true;
+          # mount-dirs.sh runs `if $mount_home` and `if $mount_usr_local`, variables that
+          # are only ever `true` or `false`, which resholve cannot see.
+          "$mount_home" = true;
+          "$mount_usr_local" = true;
           "/rw/config/qubes_ip_change_hook" = enableNetworking;
           "/rw/config/qubes-ip-change-hook" = enableNetworking;
           "/run/wrappers/bin/qfile-unpacker" = true;
@@ -420,7 +438,6 @@ in
             "cannot:${systemd}/bin/systemctl"
             "cannot:${systemd}/bin/udevadm"
             "cannot:bin/qubes-vmexec"
-            "cannot:lib/qubes/init/bind-dirs.sh"
             "cannot:lib/qubes/qfile-unpacker"
           ]
           ++ lib.optional enableNetworking "cannot:${iproute2}/bin/ip";

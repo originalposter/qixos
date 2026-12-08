@@ -19,13 +19,13 @@
 in
   stdenv.mkDerivation rec {
     pname = "qubes-core-qubesdb";
-    version = "4.2.6";
+    version = "4.3.3";
 
     src = fetchFromGitHub {
       owner = "QubesOS";
       repo = pname;
       rev = "v${version}";
-      hash = "sha256-vPv74tBD7elYNqpgKLFKAanMH8D18OdDj0xhmw8aWwM=";
+      hash = "sha256-KKuEt+X3L4H3HVAkJru9fxKa05xuxlcex+uQWPpBPVw=";
     };
 
     nativeBuildInputs = [
@@ -43,11 +43,11 @@ in
     ];
 
     buildPhase = ''
-      make all PREFIX=/ LIBDIR="$out/lib" INCLUDEDIR="$out/include" BINDIR="$out/bin" SBINDIR="$out/sbin"
+      make all PREFIX=/ LIBDIR="$out/lib" INCLUDEDIR="$out/include" BINDIR="$out/bin"
     '';
 
     installPhase = ''
-      make install DESTDIR=$out PREFIX=/ PYTHON_PREFIX_ARG="--prefix ." LIBDIR="/lib" INCLUDEDIR="/include" BINDIR="/bin" SBINDIR="/sbin"
+      make install DESTDIR=$out PREFIX=/ PYTHON_PREFIX_ARG="--prefix ." LIBDIR="/lib" INCLUDEDIR="/include" BINDIR="/bin"
 
       # dashes in the full nix store path conflict with command parsing for the qubesdb-cmd symlinks
       # we will replace them with wrappers that set the argv0 in postFixup

@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Qubes agents updated to the Qubes 4.3 release
+The Qubes packages in every nube now match a Qubes 4.3 dom0.
+
+- **Migration:** update the nubes first by updating the each templates `flake.lock` and running
+  `qixos-rebuild apply`, then `nixos-rebuild` the admin and reboot it.
+
 ### Pin nixpkgs to version 26.11 and bump it
 Switch the repo flake and install flake to follow nixpkgs-26.11 and also bump their flake.lock.
 
