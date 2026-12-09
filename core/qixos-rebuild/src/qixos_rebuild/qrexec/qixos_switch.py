@@ -164,6 +164,10 @@ def read_protocol():
                 # filter="data" sets ownership to the caller, so files are owned by root.
                 # It also does not accept symlinks which means the tar dir can't contain those.
                 tf.extractall(path=tar_dir_absolute, filter="data")
+            # tarfile stops at the end-of-archive marker, and tar may pad a whole record
+            # past it. Unread, that would be taken for the next tar's length.
+            while reader.read(1 << 16):
+                pass
             # Need to make non-git dirs into git repos for nix to see them properly
             is_git = (tar_dir_absolute / ".git").exists()
             if not is_git:

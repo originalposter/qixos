@@ -9,8 +9,10 @@ split-ssh serve those fetches.
 Driven through main() with nix stood in for, so what is asserted is the commands a switch
 runs and the status it exits with, which is all the admin ever learns of it.
 """
+import io
 import json
 import subprocess
+import tarfile
 import types
 
 import pytest
@@ -265,3 +267,33 @@ def test_a_template_without_the_flake_directory_still_switches(switch, dirs):
 
     assert status == 0
     assert (dirs.flake / "flake.nix").exists()
+
+
+def test_a_tar_padded_past_its_end_does_not_spill_into_the_next(monkeypatch, tmp_path):
+    """tarfile stops reading at a tar's end-of-archive marker, and tar may pad a whole
+    record past it. What is left has to be read too, or it is taken for the next tar's
+    length and the switch fails as a broken protocol."""
+    def archive(name):
+        out = io.BytesIO()
+        with tarfile.open(fileobj=out, mode="w") as tar:
+            data = name.encode()
+            info = tarfile.TarInfo(f"{name}.txt")
+            info.size = len(data)
+            tar.addfile(info, io.BytesIO(data))
+        return out.getvalue()
+
+    padded = archive("first") + b"\0" * tarfile.RECORDSIZE
+    second = archive("second")
+    blob = ProtocolJson(
+        template_dirname="first", template_flake={"source": ".", "output": "x"},
+        remote_appvms={}, local_appvms={}, tar_dirs=["first", "second"], update_lockfile=False,
+    ).model_dump_json().encode()
+    stream = b"v0\n" + str(len(blob)).encode() + b"\n" + blob
+    for data in (padded, second):
+        stream += str(len(data)).encode() + b"\n" + data
+    monkeypatch.setattr(qixos_switch.sys, "stdin", types.SimpleNamespace(buffer=io.BytesIO(stream)))
+    monkeypatch.setattr(qixos_switch, "LOCAL_REPOS_DIR", tmp_path / "local-repos")
+
+    qixos_switch.read_protocol()
+
+    assert (tmp_path / "local-repos" / "second" / "second.txt").read_text() == "second"
