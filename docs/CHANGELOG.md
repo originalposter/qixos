@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+### A failed switch says what went wrong
+`qixos-rebuild` now follows a failed switch's exit status with what it means and what to
+do about it, for every status a switch can end with, qrexec's 125 to 127 included. Two
+statuses are new. 19 means a lock or build failed because a download could not reach the
+network. 20 means something failed with the template's root volume nearly full. Both used
+to show as a broken config or a failed untar. After a 19 or 20 the admin goes on to the
+next cluster or standalone, as it does after an 18. A template reports them from its second
+switch on, once it runs the new `qixos.Switch`. A failed git step in a switch now exits 16
+as documented, rather than 13. An apply that would remove a qube other qubes still point to,
+or one dom0 uses as a qubes-wide default, now says so instead of ending in a traceback.
+
 ### Nube configs can be written in the outer config
 A cluster can now keep its nubes' configuration in the outer config instead of a flake
 per nube. It names its flake inputs under `inputs`, and each nube's `nube` is a function

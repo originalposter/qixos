@@ -8,7 +8,7 @@ from qixos_rebuild.errors import LocalFlakeError, QixosSwitchError
 from .config import ClusterInput, live_vault_flake, LocalFlake, QixosConfig, NubeClusterConfig, StandaloneVMConfig, split_flake_argument
 from qubesadmin.app import QubesBase
 from pathlib import Path
-from qixos_rebuild.qrexec.protocol import ProtocolJson, Flake, FlakeAndDir, InlineInput, InlineNubes, OomKillerError, AppVmBuildError, VersionNotSupportedError, SWITCH_LOG_PATH
+from qixos_rebuild.qrexec.protocol import ProtocolJson, Flake, FlakeAndDir, InlineInput, InlineNubes, OomKillerError, AppVmBuildError, NetworkError, DiskFullError, VersionNotSupportedError, SWITCH_LOG_PATH
 from qixos_rebuild.qrexec import protocol
 
 QREXEC_SERVICE = "qixos.Switch"
@@ -17,6 +17,33 @@ LOCAL_SWITCH_ARGUMENT = "LOCAL"
 
 
 log = logging.getLogger("qixos.switch")
+
+# qrexec-client-vm's own statuses, from qrexec.h. After a 126 or a 127 the switch never ran,
+# so the template has no log of the call. A 125 can come part way through one.
+QREXEC_PROBLEM = 125
+QREXEC_REFUSED = 126
+QREXEC_NO_SUCH_SERVICE = 127
+
+# What each status a switch can end with means, said to whoever runs qixos-rebuild. The
+# template cannot say it itself: its exit status is all the admin takes from it (see
+# switch_protocol). So every code in qrexec/protocol.py needs a line here, and the
+# template's log has the detail. MissingAttributeError (14) has none, since nothing raises it.
+FAILURES = {
+    protocol.UnknownError.ERROR_CODE: "It failed for an unknown reason.",
+    protocol.BreakingProtocolError.ERROR_CODE: "It could not read what this qixos-rebuild sent, though their protocol versions match. The two speak different protocols under the same version, or the transfer broke off.",
+    VersionNotSupportedError.ERROR_CODE: "Its qixos.Switch does not take the protocol version this qixos-rebuild sent.",
+    protocol.UntarError.ERROR_CODE: "It could not unpack the files this admin sent.",
+    protocol.NixosRebuildError.ERROR_CODE: "It could not lock or build its own configuration, which usually means an error in its nube config.",
+    protocol.MakeGitError.ERROR_CODE: "It could not make the files this admin sent into a git repository.",
+    # qixos-community's OOM fleet test looks for "out-of-memory kill" in this.
+    OomKillerError.ERROR_CODE: "The kernel's out-of-memory killer stopped it building itself or one of its AppVMs. Raise its memory and maxmem in the realm config.",
+    AppVmBuildError.ERROR_CODE: "It switched, but some of its AppVMs failed to build. Those keep the configuration they last built.",
+    NetworkError.ERROR_CODE: "A download could not reach the network. A template downloads through its updates proxy, the qube dom0's qubes.UpdatesProxy policy names, and a standalone through its netvm. Check that one is running and online.",
+    DiskFullError.ERROR_CODE: "Its root volume is nearly full. Raise volumes.root for it in the realm config, or run `sudo nix-collect-garbage -d` in the template/standalone.",
+    QREXEC_PROBLEM: "qrexec itself failed, so the switch may have stopped part way.",
+    QREXEC_REFUSED: "dom0 refused the call. Either its policy does not let this admin call qixos.Switch there, or dom0 could not start the qube, most often for lack of memory.",
+    QREXEC_NO_SUCH_SERVICE: "It has no qixos.Switch service, so it is not running a QixOS configuration.",
+}
 
 
 def _flake_argument_to_qixos_config_dir(flake_arg: str) -> Path:
@@ -132,8 +159,7 @@ def switch_protocol(tmpl_name: str, blob: ProtocolJson, tardirs: list[Path]):
     # there is the remote's output and not its own.
     #
     # The cost is qrexec-client-vm's own messages, which go to the same stderr. The exit
-    # status still separates the cases worth acting on: 126 is a policy denial, 125 an
-    # invocation failure, 128+n a signal.
+    # status still separates the cases worth acting on, and FAILURES says what each means.
     qrexec_proc = subprocess.Popen(
         ["qrexec-client-vm", tmpl_name, f"{QREXEC_SERVICE}+"],
         stdin=subprocess.PIPE,
@@ -197,11 +223,6 @@ def switch_protocol(tmpl_name: str, blob: ProtocolJson, tardirs: list[Path]):
     log.info(f"waiting for qixos.Switch to finish on [{tmpl_name}]...")
     exit_code = qrexec_proc.wait()
     if exit_code != 0:
-        if exit_code == OomKillerError.ERROR_CODE:
-            raise OomKillerError(f"qixos.Switch failed likely due to an out-of-memory killer. Try to increase the RAM size of the {tmpl_name} VM.")
-        if exit_code == AppVmBuildError.ERROR_CODE:
-            raise AppVmBuildError(f"[{tmpl_name}] switched, but some of its AppVMs failed to build. Those are left on the configuration they last built successfully. Which ones is in {SWITCH_LOG_PATH} on [{tmpl_name}]")
-
         if exit_code == VersionNotSupportedError.ERROR_CODE and version > 0:
             raise QixosSwitchError(
                 f"[{tmpl_name}] runs a qixos.Switch from before inline nubes, which refused protocol "
@@ -210,8 +231,26 @@ def switch_protocol(tmpl_name: str, blob: ProtocolJson, tardirs: list[Path]):
                 f"nubes, which installs that switch, and then switch again with this config"
             )
 
-        log.error("qixos.Switch call for [%s] failed with: %s", tmpl_name, exit_code)
-        raise QixosSwitchError(f"qixos.Switch call for [{tmpl_name}] failed with {exit_code}")
+        meaning = FAILURES.get(exit_code)
+        if meaning is None:
+            # qrexec passes on a service killed by a signal as 128 plus its number.
+            # A negative status is Popen's for qrexec-client-vm itself killed on this admin.
+            if exit_code > 128:
+                meaning = f"It was killed by signal {exit_code - 128}."
+            elif exit_code < 0:
+                meaning = f"qrexec-client-vm on this admin was killed by signal {-exit_code}."
+            else:
+                meaning = "qixos-rebuild does not know what this status means."
+        # This prefix is what qixos-community's OOM fleet test reads the code out of.
+        message = f"qixos.Switch call for [{tmpl_name}] failed with {exit_code}. {meaning}"
+        if exit_code not in (QREXEC_REFUSED, QREXEC_NO_SUCH_SERVICE):
+            message += f" Its log is {SWITCH_LOG_PATH} on [{tmpl_name}]."
+        # Their own types, because switch_templates carries on past an 18, 19 or 20, and
+        # cli.py catches the rest by type.
+        for error in (OomKillerError, AppVmBuildError, NetworkError, DiskFullError):
+            if exit_code == error.ERROR_CODE:
+                raise error(message)
+        raise QixosSwitchError(message)
 
     if not sent:
         # The service stopped reading and still exited 0, so it did not switch to what was
@@ -430,7 +469,7 @@ def switch_templates(config: QixosConfig, app: QubesBase, flake_argument: str, o
     _, outer_output = split_flake_argument(flake_argument)
     log.debug("config: ", config)
     switched_something = False
-    appvms_failed = []
+    not_switched = []
     for tmpl_name, cluster_config in config.nube_clusters.items():
         if only is not None and tmpl_name not in only:
             # If only is set we only switch a subset of templates
@@ -445,12 +484,14 @@ def switch_templates(config: QixosConfig, app: QubesBase, flake_argument: str, o
         qixos_config_dir = _flake_argument_to_qixos_config_dir(flake_argument)
 
         # The template and the AppVMs that did build are good, so this cluster is shut
-        # down to commit them and the rest are still switched.
+        # down to commit them and the rest are still switched. A full disk or no network
+        # can come after the template switched too, and shutting down a template that did
+        # not switch costs nothing.
         try:
             ping_template(tmpl_name, cluster_config, qixos_config_dir, update_lockfile, outer_output)
-        except AppVmBuildError as e:
+        except (AppVmBuildError, NetworkError, DiskFullError) as e:
             log.error("%s", e)
-            appvms_failed.append(tmpl_name)
+            not_switched.append(tmpl_name)
 
         vm.shutdown()
 
@@ -467,12 +508,17 @@ def switch_templates(config: QixosConfig, app: QubesBase, flake_argument: str, o
 
         qixos_config_dir = _flake_argument_to_qixos_config_dir(flake_argument)
 
-        ping_standalone(standalone_name, standalone_config, qixos_config_dir, update_lockfile, outer_output)
+        # As for a cluster: a full disk or no network costs only this standalone.
+        try:
+            ping_standalone(standalone_name, standalone_config, qixos_config_dir, update_lockfile, outer_output)
+        except (NetworkError, DiskFullError) as e:
+            log.error("%s", e)
+            not_switched.append(standalone_name)
 
         vm.shutdown()
 
     if not switched_something and only is not None:
         print("Warning: found no nubes to switch")
 
-    if appvms_failed:
-        raise QixosSwitchError(f"AppVMs failed to build in: {', '.join(appvms_failed)}. Find each log at {SWITCH_LOG_PATH} on the template")
+    if not_switched:
+        raise QixosSwitchError(f"These did not finish switching: {', '.join(not_switched)}. Each one's failure is above, and its log is {SWITCH_LOG_PATH} on that template/standalone")

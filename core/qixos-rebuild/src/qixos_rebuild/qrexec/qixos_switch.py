@@ -13,9 +13,9 @@ import json
 import subprocess
 import shutil
 import os
-import signal
+import re
 from string import Template
-from .protocol import ProtocolJson, Flake, VERSIONS, BreakingProtocolError, UnknownError, VersionNotSupportedError, UntarError, MissingAttributeError, NixosRebuildError, MakeGitError, OomKillerError, AppVmBuildError, SinceLast, SWITCH_LOG_PATH, SWITCH_LOG_TAG
+from .protocol import ProtocolJson, Flake, VERSIONS, BreakingProtocolError, UnknownError, VersionNotSupportedError, UntarError, NixosRebuildError, MakeGitError, OomKillerError, AppVmBuildError, NetworkError, DiskFullError, SinceLast, SWITCH_LOG_PATH, SWITCH_LOG_TAG
 
 # Implements the qixos.Switch protocol between the qixos-admin VM's qixos-rebuild script
 # and the template VM running this script.
@@ -172,13 +172,13 @@ def read_protocol():
             # past it. Left unread, the padding would be parsed as the next tar's length.
             while reader.read(1 << 16):
                 pass
-            # Need to make non-git dirs into git repos for nix to see them properly
-            is_git = (tar_dir_absolute / ".git").exists()
-            if not is_git:
-                make_git(tar_dir_absolute)
-
         except Exception as e:
             raise UntarError(f"could not untar the stream {e}")
+
+        # Need to make non-git dirs into git repos for nix to see them properly. Outside the
+        # try above, which would report a failure here as the untar's.
+        if not (tar_dir_absolute / ".git").exists():
+            make_git(tar_dir_absolute)
 
     return json_blob
 
@@ -473,7 +473,7 @@ def oom_kills():
     """How many processes the kernel has OOM-killed since boot, or None if it will not say.
 
     The counter is system-wide. On a template mid-switch that is close enough: anything
-    the kernel killed for memory during a build is the same diagnosis and the same fix.
+    the kernel killed for memory during a switch is the same diagnosis and the same fix.
     """
     try:
         with open("/proc/vmstat") as vmstat:
@@ -484,6 +484,70 @@ def oom_kills():
     except (OSError, ValueError):
         pass
     return None
+
+
+def killed_since(before: int | None) -> bool:
+    """Whether the kernel has killed anything for memory since oom_kills() gave `before`."""
+    after = oom_kills()
+    return before is not None and after is not None and after > before
+
+
+# Below this much free space after a failure, the failure is reported as a full disk. Nix
+# suspects the disk itself only below 8 MiB, after a build. This check also runs after an
+# untar or a lock fails, and a template with less than this left has no room for a system
+# closure anyway, so a failure here with the disk this full is worth reporting as one.
+DISK_NEARLY_FULL = 1 << 30
+
+
+def disk_free() -> int:
+    """Bytes free on the template's root, which holds /nix and /var/qixos, as df shows it."""
+    return shutil.disk_usage("/nix").free
+
+
+# libcurl's wording for failing to reach a host, which nix and git both pass on when a
+# download fails: the short form ("Couldn't connect to server") and the detailed one
+# ("Failed to connect to 127.0.0.1 port 8082"). An HTTP status such as a 404 is left out,
+# since the host answered.
+NETWORK_FAILURE = re.compile(
+    r"Couldn't resolve|Could not resolve|Couldn't connect to server|Failed to connect to"
+    r"|Timeout was reached|timed out after|from proxy after CONNECT|CONNECT tunnel failed"
+)
+
+
+def cause_of(error: Exception, kills_before: int | None) -> Exception:
+    """What to report a failed switch as: an OOM kill, a full disk or no network when one
+    is what went wrong, and the failure itself otherwise.
+
+    All three make nix fail the way a broken config does, and the admin learns nothing but
+    the status. The admin cannot be told which AppVMs they failed, so they replace 18: the
+    half someone can act on wins. The admin carries on past a 19 or 20 as it does past an
+    18, since either can come after the template switched. It stops at a 17, since it
+    cannot tell a kill in the template's own build from one in an AppVM's.
+    """
+    # The kernel usually takes the nix build rather than the command the switch ran, which
+    # then exits with an ordinary non-zero status and says nothing about memory. So the
+    # kernel's own count of what it killed since the switch started decides. Checked first,
+    # since the kill is the cause whatever the disk or network looked like.
+    if isinstance(error, (NixosRebuildError, AppVmBuildError)) and killed_since(kills_before):
+        return OomKillerError(
+            f"the kernel killed a process for memory during the switch. Give the "
+            f"template more memory and switch again: {error}"
+        )
+    # Only failures that write to the disk. That leaves out a protocol error, which comes
+    # before anything is written and whose own message (an old switch refusing a new
+    # protocol) is the one worth reading. OSError is a write the switch itself made, a
+    # generated flake say.
+    if isinstance(error, (UntarError, MakeGitError, NixosRebuildError, AppVmBuildError, OSError)):
+        free = disk_free()
+        if free < DISK_NEARLY_FULL:
+            return DiskFullError(f"{free >> 20} MiB left on the root volume after: {error}")
+    # Only lock and build fetch anything. An AppVM build's output is in the notes of the
+    # AppVmBuildError, one per AppVM that failed.
+    if isinstance(error, (NixosRebuildError, AppVmBuildError)):
+        output = "\n".join([str(error), *getattr(error, "__notes__", [])])
+        if NETWORK_FAILURE.search(output):
+            return NetworkError(f"a download could not reach its host: {error}")
+    return error
 
 
 def lock_flake(flake_dir, update_lockfile: bool, always: list[str] = []):
@@ -513,25 +577,11 @@ def lock_flake(flake_dir, update_lockfile: bool, always: list[str] = []):
 
 
 def run_build(args, what: str, env):
-    """Run a nix build, telling one the kernel killed for memory from one that failed."""
-    kills_before = oom_kills()
+    """Run a nix build as the kernel's first choice if memory runs out. Whether it did is
+    for cause_of to tell."""
     try:
         subprocess.run(args, check=True, capture_output=True, preexec_fn=prefer_as_oom_victim, env=env)
     except subprocess.CalledProcessError as err:
-        # The kernel usually takes the nix build rather than the command we ran, which
-        # then exits with an ordinary non-zero status and says nothing about memory. So
-        # ask the kernel what it did instead of reading the status.
-        kills_after = oom_kills()
-        killed = (
-            kills_before is not None
-            and kills_after is not None
-            and kills_after > kills_before
-        )
-        if err.returncode == -signal.SIGKILL or killed:
-            raise OomKillerError(
-                f"the kernel killed a process for memory while {what} ran. Give the "
-                f"template more memory and switch again: {err.stderr.decode()}"
-            )
         raise NixosRebuildError(f"{what} failed: {err.stderr.decode()}")
 
 
@@ -614,11 +664,14 @@ def build_and_switch(protocol: ProtocolJson):
     # One nix at a time. Each evaluates a whole NixOS system, and several at once is the
     # memory peak that building them apart is meant to avoid.
     failed = []
-    out_of_memory = False
+    failures = []
     for name in sorted(appvms):
         flake_dir = Path(FLAKE_DIR) if protocol.inline is not None else APPVM_FLAKES_DIR / name
         out_link = ACTIVATION_DIR / name / "nixos"
         log(f"building AppVM [{name}] from {flake_dir}/flake.nix")
+        # Only for the log: AppVMs build one at a time, so a kill while this one built was
+        # this one's. cause_of decides the status from the whole switch's count.
+        kills_before = oom_kills()
         try:
             if protocol.inline is None:
                 generate_appvm_flake(name, appvms[name], template_input, protocol.template_flake.output)
@@ -632,26 +685,26 @@ def build_and_switch(protocol: ProtocolJson):
                 build_env,
             )
             log(f"built AppVM [{name}]")
-        except OomKillerError as e:
-            log(e)
-            failed.append(name)
-            out_of_memory = True
         except (NixosRebuildError, OSError) as e:
             log(e)
+            if killed_since(kills_before):
+                log(f"the kernel killed a process for memory while AppVM [{name}] built")
             failed.append(name)
+            failures.append(str(e))
 
-    # 17 rather than 18 although the template did switch: the admin gets one status, and
-    # that the template needs more memory is the half someone can act on. The admin
-    # cannot tell this from a kill during the template's own build, so it stops there.
-    if out_of_memory:
-        raise OomKillerError(f"the template switched but ran out of memory building AppVMs: {', '.join(failed)}")
     if failed:
-        raise AppVmBuildError(f"the template switched but these AppVMs failed to build: {', '.join(failed)}")
+        error = AppVmBuildError(f"the template switched but these AppVMs failed to build: {', '.join(failed)}")
+        # Each one's output is logged above already, so it rides along as notes for
+        # cause_of rather than in the message.
+        for failure in failures:
+            error.add_note(failure)
+        raise error
 
 
 def main():
     setup_logging()
     log("qixos.Switch starting...")
+    kills_before = oom_kills()
     try:
         protocol_result = read_protocol()
         # An inline cluster's flake is generated in build_and_switch, which locks it in two
@@ -660,33 +713,19 @@ def main():
             generate_template_flake(protocol_result)
         build_and_switch(protocol_result)
         log(f"successfully switched to: {FLAKE_PATH}")
-    except BreakingProtocolError as e:
-        log(e)
-        sys.exit(e.ERROR_CODE)
-    except VersionNotSupportedError as e:
-        log(e)
-        sys.exit(e.ERROR_CODE)
-    except UntarError as e:
-        log(e)
-        sys.exit(e.ERROR_CODE)
-    except MissingAttributeError as e:
-        log(e)
-        sys.exit(e.ERROR_CODE)
-    except NixosRebuildError as e:
-        log(e)
-        sys.exit(e.ERROR_CODE)
-    except MakeGitError as e:
-        log(e)
-        sys.exit(e.ERROR_CODE)
-    except OomKillerError as e:
-        log(e)
-        sys.exit(e.ERROR_CODE)
-    except AppVmBuildError as e:
-        log(e)
-        sys.exit(e.ERROR_CODE)
     except Exception as e:
-        log(f"UNKNOWN ERROR code: {e}")
-        sys.exit(UnknownError.ERROR_CODE)
+        try:
+            error = cause_of(e, kills_before)
+        except Exception as diagnosis:
+            # Reporting the failure itself beats losing it to a check that broke.
+            log(f"could not check memory, disk and network after the failure: {diagnosis}")
+            error = e
+        code = getattr(error, "ERROR_CODE", None)
+        if code is None:
+            _log.exception("UNKNOWN ERROR code: %s", error)
+            sys.exit(UnknownError.ERROR_CODE)
+        log(error)
+        sys.exit(code)
 
 
 if __name__ == "__main__":

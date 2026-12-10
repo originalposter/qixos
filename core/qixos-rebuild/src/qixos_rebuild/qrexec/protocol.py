@@ -149,3 +149,13 @@ class OomKillerError(Exception):
 # The template itself switched. Which AppVMs did not build is in the template's log.
 class AppVmBuildError(Exception):
     ERROR_CODE = 18
+
+
+# A lock or build failed, and its output says a download could not reach its host.
+class NetworkError(Exception):
+    ERROR_CODE = 19
+
+
+# Something failed and the template's root volume was nearly full afterwards.
+class DiskFullError(Exception):
+    ERROR_CODE = 20
