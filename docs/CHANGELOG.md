@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+### Nube configs can be written in the outer config
+A cluster can now keep its nubes' configuration in the outer config instead of a flake
+per nube. It names its flake inputs under `inputs`, and each nube's `nube` is a function
+from those inputs to its `modules`. The manual's page on nube configs in the realm config
+has an example and the rules for versions, local directories and config vaults.
+
+- The admin never calls a `nube` and fetches none of a cluster's `inputs`. It does fetch
+  the outer config's own top-level inputs, so keep everything a nube uses in its
+  cluster's `inputs`.
+- Every nube of an inline cluster can read the outer config's `flake.nix`. Put a cluster
+  in `clusters/<template name>.nix` to keep it from the others.
+- A template takes an inline cluster only after it has switched once to this release
+  from a flake. New inline clusters need a base template on this release.
+- The generated flake moved from `/var/qixos/template-flake` to `/var/qixos/flake`. The
+  old directory stays until you delete it.
+
 ### Qubes agents updated to the Qubes 4.3 release
 The Qubes packages in every nube now match a Qubes 4.3 dom0.
 

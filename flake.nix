@@ -25,6 +25,9 @@
     lib = {
       mkNubeClusterWith = import ./core/qixos-nix-libs/make-nube-cluster.nix { qixosCore = self; };
       mkNubeTemplate = import ./core/qixos-nix-libs/make-nube-template.nix { qixosCore = self; };
+      # `mkNubeSystem { inherit nixpkgs; } nube`: the system of one nube. What the flakes
+      # qixos.Switch generates for a nube written in the outer config call.
+      mkNubeSystem = import ./core/qixos-nix-libs/make-nube-system.nix { qixosCore = self; };
       mkNubeApp = import ./core/qixos-nix-libs/make-nube-app.nix { qixosCore = self; };
       mkNubeStandalone = import ./core/qixos-nix-libs/make-nube-template.nix { qixosCore = self; };
     };

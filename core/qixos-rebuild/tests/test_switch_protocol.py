@@ -11,6 +11,7 @@ provide it.
 """
 import contextlib
 import io
+import json
 import logging
 import subprocess
 
@@ -31,12 +32,27 @@ BLOB = ProtocolJson(
 )
 
 
+class Stdin(io.BytesIO):
+    """A BytesIO that remembers being closed but keeps what was written, so a test can read it back."""
+
+    def __init__(self):
+        super().__init__()
+        self.was_closed = False
+
+    def close(self):
+        self.was_closed = True
+
+    @property
+    def closed(self):
+        return self.was_closed
+
+
 class Handle:
     """Stands in for the Popen handle, answering only stdin and wait."""
 
     def __init__(self, returncode):
         self.accessed = set()
-        self._stdin = io.BytesIO()
+        self._stdin = Stdin()
         self._returncode = returncode
 
     def __getattr__(self, name):
@@ -145,3 +161,73 @@ def test_error_codes_survive_a_process_exit():
         assert code not in (125, 126, 127) and code < 128, f"{name} collides at {code}"
 
     assert len(set(codes.values())) == len(codes), f"duplicate codes: {codes}"
+
+
+# BLOB as the switch of a cluster whose nubes are written in the outer config.
+INLINE_BLOB = ProtocolJson(
+    remote_appvms={}, local_appvms={}, tar_dirs=[], update_lockfile=False,
+    inline=protocol.InlineNubes(
+        outer_dir="outer-config-c", outer_output="qixosConfigurations.x",
+        inputs={"nixpkgs": protocol.InlineInput(url="n"), "qixCore": protocol.InlineInput(url="q")},
+        template='config.nubeClusters."c".template.nube', appvms={},
+    ),
+)
+
+
+def sent_version(handle):
+    version, length, rest = handle._stdin.getvalue().split(b"\n", 2)
+    assert json.loads(rest[:int(length)])
+    return version
+
+
+def test_only_an_inline_cluster_is_sent_as_v1(qrexec):
+    """An old switch drops a field it does not know, and would build the template flake an
+    inline cluster does not have. v1 makes it refuse instead, and everything else still goes
+    as v0, so an old switch takes every switch that does not need a new one, including the
+    one that installs it."""
+    for blob, version in ((BLOB, b"v0"), (INLINE_BLOB, b"v1")):
+        fake = qrexec()
+        switch_protocol("test-template", blob, [])
+        assert sent_version(fake.handle) == version
+
+
+class RefusingStdin(Stdin):
+    """What the admin's end of the pipe does once the service has exited after reading the
+    version line: every further write fails, and so does the close that flushes."""
+
+    def write(self, data):
+        if self.getvalue():
+            raise BrokenPipeError(32, "Broken pipe")
+        return super().write(data)
+
+    def close(self):
+        # Once. The interpreter closes a BytesIO again when it collects it.
+        if self.getvalue() and not self.was_closed:
+            self.was_closed = True
+            raise BrokenPipeError(32, "Broken pipe")
+        super().close()
+
+
+def test_a_template_refusing_v1_is_told_what_to_do(qrexec, tmp_path):
+    """An old switch exits 12 right after the version line, while the admin still has the
+    blob and a tar to write. Those writes fail; the status is what says why."""
+    fake = qrexec(returncode=protocol.VersionNotSupportedError.ERROR_CODE)
+    fake.handle._stdin = RefusingStdin()
+    archive = tmp_path / "outer.tar"
+    archive.write_bytes(b"x" * 100_000)
+
+    with pytest.raises(QixosSwitchError) as raised:
+        switch_protocol("test-template", INLINE_BLOB, [archive])
+
+    assert "inline nubes" in str(raised.value)
+
+
+def test_an_exit_0_after_an_incomplete_send_is_not_a_switch(qrexec, tmp_path):
+    """A service that stopped reading did not switch to what was sent, whatever it exited."""
+    fake = qrexec(returncode=0)
+    fake.handle._stdin = RefusingStdin()
+    archive = tmp_path / "outer.tar"
+    archive.write_bytes(b"x" * 100_000)
+
+    with pytest.raises(QixosSwitchError):
+        switch_protocol("test-template", INLINE_BLOB, [archive])

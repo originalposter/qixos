@@ -1,8 +1,14 @@
 """Invariants VmProperties enforces before anything is written to qubes."""
+import json
+import os
+import subprocess
+
 import pytest
 
 from qixos_rebuild.config import (
+    OUTER_PROJECTION,
     AppVMConfig,
+    NubeClusterConfig,
     StandaloneVMConfig,
     TemplateVMConfig,
     VmProperties,
@@ -107,3 +113,103 @@ def test_a_template_or_standalone_can(cls):
 
 def test_an_appvm_can_still_set_a_private_size():
     assert nube(AppVMConfig, private="3 GiB").volumes.private == 3 * 1024 ** 3
+
+
+INLINE = {"properties": {"label": "red"}, "inline": True}
+PINS = {"nixpkgs": "nixpkgs/nixos-unstable", "qixCore": "github:example/qixos"}
+
+
+def test_the_admin_reads_an_inline_nube_without_calling_it(tmp_path):
+    """The projection is all that stands between the admin and a nube's configuration.
+
+    Each `nube` here throws when forced, let alone called, and one cluster is a value that
+    throws as a whole, as an input's would be. Evaluating must still give the properties.
+    """
+    outer = """
+      {
+        managementTag = "t";
+        baseTemplate = "b";
+        nubeClusters.c = {
+          inputs = { nixpkgs = "nixpkgs/nixos-unstable"; qixCore = { path = "core"; }; };
+          template = { properties.label = "black"; nube = throw "the template's nube was forced"; };
+          appVms.a = { properties.label = "orange"; nube = throw "an AppVM's nube was forced"; };
+        };
+        standaloneNubes.s = { properties.label = "green"; inputs = { }; nube = throw "a standalone's nube was forced"; };
+        # `inline` is not the config's to set.
+        standaloneNubes.flake = { properties.label = "green"; inline = true; remoteFlake = { url = "u"; output = "o"; }; };
+        # The other spelling of each key is as valid, and must not gain a second one.
+        nube_clusters.snake = {
+          template = { properties.label = "black"; nube = throw "forced"; };
+          app_vms.b = { properties.label = "black"; nube = throw "forced"; };
+        };
+      }
+    """
+    result = subprocess.run(
+        ["nix", "eval", "--extra-experimental-features", "nix-command", "--store", "dummy://",
+         "--json", "--expr", f"({OUTER_PROJECTION}) ({outer})"],
+        capture_output=True, text=True, env={**os.environ, "HOME": str(tmp_path), "NIX_STATE_DIR": str(tmp_path / "state")},
+    )
+    assert result.returncode == 0, result.stderr
+    config = json.loads(result.stdout)
+    cluster = config["nubeClusters"]["c"]
+    assert cluster["template"] == {"properties": {"label": "black"}, "inline": True}
+    assert cluster["appVms"]["a"] == {"properties": {"label": "orange"}, "inline": True}
+    assert cluster["inputs"]["qixCore"] == {"path": "core"}
+    assert config["standaloneNubes"]["s"]["inline"] is True
+    assert "inline" not in config["standaloneNubes"]["flake"]
+    assert config["nube_clusters"]["snake"] == {
+        "template": {"properties": {"label": "black"}, "inline": True},
+        "app_vms": {"b": {"properties": {"label": "black"}, "inline": True}},
+    }
+    assert "standalone_nubes" not in config
+
+
+def test_an_inline_nube_takes_no_flakes():
+    with pytest.raises(ConfigError):
+        AppVMConfig.model_validate({**INLINE, "remoteFlake": {"url": "github:example/x", "output": "o"}})
+    assert AppVMConfig.model_validate(INLINE).inline
+
+
+def test_a_cluster_is_all_inline_or_all_flakes():
+    """An inline template pins nixpkgs and qixCore for inline AppVMs, and a flake template
+    is what flake AppVMs follow, so neither kind of AppVM has a pin in the other's cluster."""
+    with pytest.raises(ConfigError):
+        NubeClusterConfig.model_validate({"inputs": PINS, "template": INLINE, "appVms": {"a": nube(AppVMConfig).model_dump()}})
+
+
+@pytest.mark.parametrize("inputs", [
+    {"nixpkgs": "nixpkgs/nixos-unstable"},              # no core to build with
+    {**PINS, "outer": "github:example/outer"},          # the generated flake's own input
+    {**PINS, "nixos-25.11": "nixpkgs/nixos-25.11"},     # written into the flake as an identifier
+])
+def test_an_inline_clusters_inputs_are_checked(inputs):
+    with pytest.raises(ConfigError):
+        NubeClusterConfig.model_validate({"inputs": inputs, "template": INLINE, "appVms": {}})
+    with pytest.raises(ConfigError):
+        StandaloneVMConfig.model_validate({**INLINE, "inputs": inputs})
+
+
+def test_inputs_on_a_cluster_built_from_flakes_are_refused():
+    """They read like the cluster's pins and would be ignored."""
+    flake_nube = nube(TemplateVMConfig).model_dump()
+    with pytest.raises(ConfigError):
+        NubeClusterConfig.model_validate({"inputs": PINS, "template": flake_nube, "appVms": {}})
+
+
+def test_a_templates_inputs_are_some_of_its_clusters():
+    """Which of the cluster's inputs the template itself uses, so it can switch before the
+    others are fetched."""
+    def cluster(template):
+        return NubeClusterConfig.model_validate({"inputs": {**PINS, "community": "github:example/community"}, "template": template, "appVms": {}})
+
+    assert cluster({**INLINE, "usesInputs": ["community"]}).template.uses_inputs == ["community"]
+    assert cluster(INLINE).template.uses_inputs is None
+    with pytest.raises(ConfigError):
+        cluster({**INLINE, "usesInputs": ["comunity"]})
+    with pytest.raises(ConfigError):
+        NubeClusterConfig.model_validate({"template": {**nube(TemplateVMConfig).model_dump(), "uses_inputs": []}, "appVms": {}})
+
+
+def test_an_inline_appvm_cannot_take_the_templates_name_in_the_flake():
+    with pytest.raises(ConfigError):
+        NubeClusterConfig.model_validate({"inputs": PINS, "template": INLINE, "appVms": {"template": INLINE}})

@@ -17,6 +17,7 @@
 - [Security model](security-model.md)
   - [The qrexec policy]()
 - [The realm config]()
+- [Nube configs in the realm config](inline-nube-configs.md)
 - [QubesOS properties]()
 - [Disk sizes]()
 - [Local and remote flakes]()
