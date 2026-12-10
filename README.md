@@ -39,7 +39,7 @@ Especially with a focus on the security of the project. Hopefully this can give 
 
 # Community
 - https://github.com/originalposter/qixos-community - community repository where you may upload your own configurations and download others configs
-- https://discord.gg/HKS9GDena - discord server where you can bring your questions in order to get fast feedback
+- https://matrix.to/#/#qixos:matrix.org - matrix server where you can bring your questions in order to get fast feedback
 - https://forum.qubes-os.org - QubesOS forum for finding other Qubes enthusiasts and discussing Qubes
 
 # Contributing
