@@ -69,9 +69,9 @@ def test_each_live_flake_is_relocked_once():
 
 
 def test_an_inline_clusters_flakes_edited_in_place_are_relocked(repo):
-    """An inline cluster has no flake of its own, but a directory input and an input on a
-    vault's live ref are flakes with locks of their own, which nothing else would move.
-    A remote is held by the template's lock, and plain files have no lock at all."""
+    """An inline cluster has no flake of its own. A directory input and an input on a
+    vault's live ref can still be flakes with their own locks, and nothing else would move
+    those. A remote is held by the template's lock, and plain files have no lock."""
     inline = {"properties": {"label": "red"}, "inline": True}
     inputs = {
         "nixpkgs": "nixpkgs/nixos-unstable",

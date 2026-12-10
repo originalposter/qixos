@@ -1,8 +1,8 @@
-"""What the inline nube switch relies on nix to do, checked against real nix.
+"""Checks against real nix what the inline nube switch relies on nix to do.
 
-Everything runs in a store of its own under the test's tmp_path, so it needs neither
-the network nor the host's store, and nothing outside it can keep a deleted path alive.
-The flake inputs are local git repositories.
+Each test runs nix in its own store under tmp_path. It needs neither the network nor the
+host's store, and nothing outside it can keep a deleted path alive. The flake inputs are
+local git repositories.
 """
 import json
 import shutil
@@ -18,8 +18,8 @@ from qixos_rebuild.qrexec import qixos_switch
 
 @pytest.fixture
 def nix(tmp_path, monkeypatch):
-    """Run nix against a store of the test's own. Set in the environment, so the code under
-    test, which runs nix itself, uses the same store."""
+    """Run nix against a store of the test's own. The store is set in the environment, so
+    the code under test uses it too when it runs nix itself."""
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
     monkeypatch.setenv("NIX_CONFIG", f"experimental-features = nix-command flakes\nstore = {tmp_path / 'store'}")
@@ -33,7 +33,7 @@ def nix(tmp_path, monkeypatch):
 
 
 def repo(path, files):
-    """A git repository at path holding files, committed. Returns its git+file url."""
+    """Make a git repository at path that holds files, committed. Returns its git+file url."""
     path.mkdir(parents=True, exist_ok=True)
     for name, text in files.items():
         (path / name).write_text(text)
@@ -50,12 +50,14 @@ def root_inputs(lock_path):
 
 
 def test_nix_neither_fetches_nor_needs_a_locked_input_it_does_not_use(nix, tmp_path):
-    """The first lock step of a template with `template.usesInputs` declares inputs it will not
-    use, so that the lock keeps their pins. That costs nothing only because nix does not
-    fetch an input that is locked and neither updated nor used: not to lock, not to update
-    another input, not to evaluate, also when one of its inputs follows one that moved.
+    """The first lock step of a template with `template.usesInputs` declares inputs the
+    template does not use, so that the lock keeps their pins. That costs nothing only
+    because nix does not fetch an input that is locked and neither updated nor used. It
+    does not fetch it to lock, to update another input, or to evaluate. This also holds
+    when one of the input's own inputs follows an input that moved.
 
-    Shown by deleting those inputs from the store and their repositories from disk."""
+    The test deletes those inputs from the store and their repositories from disk, and
+    then runs each of those commands."""
     early = repo(tmp_path / "early", {"e.nix": '"early-1"\n'})
     late = repo(tmp_path / "late", {"l.nix": '"late"\n'})
     dep = repo(tmp_path / "dep", {"d.nix": '"dep"\n'})
@@ -99,23 +101,22 @@ def test_nix_neither_fetches_nor_needs_a_locked_input_it_does_not_use(nix, tmp_p
     assert moved["late"] == pinned["late"] and moved["later"] == pinned["later"]
 
     assert nix("eval", "--raw", f"{flake}#uses-early").stdout == "early-2"
-    # And they really are gone: what uses them cannot be evaluated.
+    # The inputs really are gone, because what uses them cannot be evaluated.
     assert nix("eval", f"{flake}#uses-late", check=False).returncode != 0
     assert all(nix("path-info", path, check=False).returncode != 0 for path in unused)
 
 
 def test_an_inline_cluster_switches_to_a_flake_nix_can_build_every_nube_from(nix, tmp_path, monkeypatch):
-    """The admin's evaluation, what it ships, and the template's two lock steps around its
-    switch, against real nix: the generated flake has to be valid nix, lock, and give each
-    nube its configuration from the cluster's inputs, the flake inputs following the
-    cluster's nixpkgs and the plain ones read as files. Only building NixOS is left out."""
+    """Runs the admin's evaluation and both lock steps of an inline switch against real
+    nix, then evaluates the template's and an AppVM's configuration from the generated
+    flake. Building NixOS is stubbed out."""
     nixpkgs = repo(tmp_path / "nixpkgs", {"flake.nix": '{ outputs = _: { name = "the-cluster-nixpkgs"; }; }'})
     core = repo(tmp_path / "core", {"flake.nix": '''{
       outputs = _: { lib.mkNubeSystem = { nixpkgs }: nube: { inherit (nube) modules; pkgs = nixpkgs.name; }; };
     }'''})
     notes = repo(tmp_path / "notes", {"n.nix": '"from-the-notes"\n'})
-    # A directory input with an input of its own, which nothing can fetch: following the
-    # cluster's nixpkgs is the only way it evaluates.
+    # A directory input whose own nixpkgs input cannot be fetched. It evaluates only if
+    # that input follows the cluster's nixpkgs.
     work = tmp_path / "work"
     (work / "community").mkdir(parents=True)
     (work / "community" / "flake.nix").write_text('''{

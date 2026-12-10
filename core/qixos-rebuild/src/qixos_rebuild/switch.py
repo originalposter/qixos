@@ -144,8 +144,8 @@ def switch_protocol(tmpl_name: str, blob: ProtocolJson, tardirs: list[Path]):
     blob_bytes = blob.model_dump_json().encode("utf-8")
     blob_length = len(blob_bytes)
 
-    # The lowest version the blob can be read at, so a template running an older
-    # qixos.Switch takes every switch that does not need the newer one.
+    # The lowest version that can carry the blob. A template running an older qixos.Switch
+    # then still takes every switch that does not need the newer one.
     version = protocol.version(blob)
 
     def send():
@@ -179,10 +179,10 @@ def switch_protocol(tmpl_name: str, blob: ProtocolJson, tardirs: list[Path]):
 
         qrexec_proc.stdin.close()
 
-    # A service that exits before reading everything leaves the stream with no reader and
-    # the next write raises BrokenPipeError; an old qixos.Switch refusing the version line
-    # does exactly that. The exit status is still there and is the only account of what
-    # happened, so the stream is given up on and the status read as for any other switch.
+    # A service that exits before it has read everything leaves the stream without a
+    # reader, and the next write raises BrokenPipeError. An old qixos.Switch that refuses the
+    # version line does that. The exit status is still the only account of what happened,
+    # so sending stops and the status is read as for any other switch.
     sent = False
     try:
         send()
@@ -214,22 +214,23 @@ def switch_protocol(tmpl_name: str, blob: ProtocolJson, tardirs: list[Path]):
         raise QixosSwitchError(f"qixos.Switch call for [{tmpl_name}] failed with {exit_code}")
 
     if not sent:
-        # A switch is what was sent. One that stopped reading and still exited 0 did
-        # something else, and the template must not be shut down as if it had switched.
+        # The service stopped reading and still exited 0, so it did not switch to what was
+        # sent. The template must not be shut down as if it had switched.
         raise QixosSwitchError(f"[{tmpl_name}]'s qixos.Switch exited 0 without reading the whole switch")
 
     log.info("[%s] qixos.Switch finished successfully", tmpl_name)
 
 
 def _tar_git_files(directory: Path, pathspecs: list[str]) -> Path:
-    """A tar of the files under directory that match pathspecs, as `git add -A` would take them.
+    """Tar the files under directory that match pathspecs, as `git add -A` would take them.
 
-    So what .gitignore keeps on the admin stays there, as for a localFlake. Symlinks are
-    left out: the template refuses a tar with one that points outside it, and following
-    one here would ship whatever it points at.
+    Files that .gitignore excludes stay on the admin, as for a localFlake. Symlinks are
+    left out. The template refuses a tar with a symlink that points outside it, and
+    following one here would ship whatever it points at.
     """
     try:
-        # No fsmonitor, the one thing a checkout's own .git/config can make ls-files run.
+        # core.fsmonitor is off, because it is the one setting in a checkout's own .git/config
+        # that makes ls-files run a program.
         listed = subprocess.run(
             ["git", "-C", str(directory), "-c", "core.fsmonitor=false", "ls-files", "-z", "-co", "--exclude-standard", "--", *pathspecs],
             capture_output=True, check=True,
@@ -250,11 +251,12 @@ def _switch_inline(name: str, inputs: dict[str, ClusterInput], template: str, ap
                    qixos_config_dir: Path, update_lockfile: bool, standalone: bool, template_uses_inputs: list[str] | None = None):
     """Switch a cluster whose nubes are written in the outer config.
 
-    Its template is sent the outer config's flake.nix, flake.lock and the cluster's own file or
-    directory under clusters/, and nothing else of the outer config: all of it lands in
-    the cluster's store. A cluster written in its own file is thereby kept from the other
-    clusters, whose templates never force the import they were not sent. A directory
-    input is sent alone for the same reason.
+    Everything sent to the template lands in the cluster's store, which every nube of the
+    cluster can read. So the template is sent only the outer config's flake.nix, its
+    flake.lock, and the cluster's own file or directory under clusters/. A cluster written
+    in its own file is thereby kept from the other clusters. Their templates never force
+    the import of a file they were not sent. A directory input is sent alone for the same
+    reason.
     """
     if not (qixos_config_dir / "flake.nix").is_file():
         raise LocalFlakeError(f"[{name}] is configured inline, which needs the outer config to be a directory on this admin, and {qixos_config_dir} has no flake.nix")
@@ -262,8 +264,8 @@ def _switch_inline(name: str, inputs: dict[str, ClusterInput], template: str, ap
     archived_paths: list[Path] = []
     try:
         outer_dir = f"outer-config-{name}"
-        # flake.lock when the outer config has inputs of its own, so the template reads it
-        # with the versions the admin did.
+        # flake.lock is shipped so that the template reads the outer config's own inputs at
+        # the versions the admin read them.
         archived_paths.append(_tar_git_files(qixos_config_dir, ["flake.nix", "flake.lock", f"clusters/{name}.nix", f"clusters/{name}/"]))
         tar_dirs.append(outer_dir)
 

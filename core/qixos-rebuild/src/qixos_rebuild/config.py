@@ -125,9 +125,8 @@ class VmConfigMixin(CamelModel):
     volumes: Volumes = Volumes()
     remote_flake: RemoteFlake | None = None
     local_flake: LocalFlake | None = None
-    # The nube's config is written in the outer config itself, as the function under the
-    # nube's `nube` attribute. The admin never calls it: OUTER_PROJECTION drops it and
-    # leaves this flag in its place.
+    # True when the nube is configured by a `nube` function in the outer config.
+    # OUTER_PROJECTION removes that function uncalled and sets this flag in its place.
     inline: bool = False
 
     @model_validator(mode="after")
@@ -157,16 +156,16 @@ class AppVMConfig(VmConfigMixin):
 
 
 class TemplateVMConfig(VmConfigMixin):
-    # For an inline cluster: the cluster inputs the template's own `nube` uses. The
-    # template then fetches only these, and nixpkgs and qixCore, before it switches, and
-    # the cluster's other inputs after, when what its new configuration provides is
-    # running. Unset, it fetches every input first.
+    # Only for an inline cluster. These are the cluster inputs the template's own `nube`
+    # uses. The template fetches them, nixpkgs and qixCore before it switches. It fetches
+    # the cluster's other inputs after its new configuration is running. When this is
+    # unset, it fetches every input before it switches.
     uses_inputs: list[str] | None = None
 
 
 class ClusterInput(CamelModel):
-    """One flake input of a cluster's inline nubes: a url, or a directory on the admin
-    that is shipped like a localFlake. Written as a bare string, it is a url."""
+    """One flake input of an inline cluster. It is a url, or a directory on the admin that
+    is shipped to the template. A bare string is a url."""
     url: str | None = None
     path: Path | None = None
     flake: bool = True
@@ -183,9 +182,9 @@ class ClusterInput(CamelModel):
         return self
 
 
-# What an inline nube is built with, so every inline cluster names them.
+# Every inline nube is built with these two, so an inline cluster must name them.
 PINS = ("nixpkgs", "qixCore")
-# Taken by the generated flake itself.
+# The generated flake uses these names itself.
 RESERVED_INPUTS = ("self", "outer")
 
 
@@ -195,7 +194,7 @@ _INPUT_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_'-]*$")
 
 def check_inline_inputs(what: str, inline: bool, inputs: dict[str, ClusterInput]):
     if not inline:
-        # Refused rather than ignored: it reads like it pins the cluster and would do nothing.
+        # These are refused, because they read like the cluster's pins and would do nothing.
         if inputs:
             raise ConfigError(f"{what} has `inputs` but is built from flakes, which bring their own. `inputs` are for nubes configured with `nube`")
         return
@@ -227,13 +226,13 @@ class NubeClusterConfig(CamelModel):
 
     @model_validator(mode="after")
     def inline_or_not_as_one(self) -> "NubeClusterConfig":
-        # An inline template is what pins nixpkgs and qixCore for inline AppVMs, and a
-        # flake template is what flake AppVMs follow, so a cluster is one or the other.
+        # Inline AppVMs take nixpkgs and qixCore from the cluster's inputs, and flake AppVMs
+        # follow their template's flake. A cluster therefore cannot mix the two.
         if any(vm.inline != self.template.inline for vm in self.app_vms.values()):
             raise ConfigError("a cluster's template and AppVMs are either all inline (`nube`) or all built from flakes")
         check_inline_inputs("a cluster", self.template.inline, self.inputs)
-        # An inline cluster's nubes are one flake's nixosConfigurations, and the template's
-        # is called `template`.
+        # The generated flake holds every nube of the cluster, and it names the template's
+        # nixosConfiguration `template`.
         if self.template.inline and "template" in self.app_vms:
             raise ConfigError("an AppVM of a cluster configured inline cannot be called `template`")
         if self.template.uses_inputs is not None:
@@ -252,17 +251,16 @@ class QixosConfig(CamelModel):
     base_template: str
 
 
-# Applied to the outer config before it is serialised, so that the admin never sees a
-# nube's configuration.
+# eval_config applies this to the outer config before nix serialises it. It keeps the
+# admin from evaluating a nube's configuration.
 #
-# A nube configured inline has a function under `nube`. A function cannot be serialised,
-# and must not be called here: calling it is evaluating the nube. So the whole config is
-# walked, and wherever an attribute set has a `nube` it is removed uncalled and
-# `inline = true` put beside where it was, which is all the admin learns of it. An `inline`
-# the config wrote itself is removed first, so the flag only ever means "had a `nube`".
+# An inline nube has a function under `nube`, and calling that function would evaluate
+# the nube. The walk removes every `nube` attribute without calling it and sets
+# `inline = true` beside it. It first removes any `inline` the config wrote itself, so the
+# flag always means that the attribute set had a `nube`.
 #
-# Everything else passes through as it is. A cluster's `inputs` are strings, so they are
-# data here and nothing they name is fetched.
+# Everything else passes through unchanged. A cluster's `inputs` are strings, so the admin
+# fetches nothing they name.
 OUTER_PROJECTION = '''
 config:
 let
@@ -279,8 +277,7 @@ walk config
 '''
 
 
-# A config vault's worktree as it is now, which the vault snapshots under this ref when
-# it is fetched.
+# A config vault snapshots its worktree under this ref each time it is fetched.
 LIVE_REF = "refs/qixos/live"
 
 
@@ -314,7 +311,8 @@ def live_vault_flake(flake_url: str) -> tuple[str, str, str] | str:
 
 
 def split_flake_argument(flake: str) -> tuple[str, str]:
-    """The outer config's url and its output, `qixosConfigurations.` added if left out."""
+    """Split the flake argument into the outer config's url and its output. The output
+    gets `qixosConfigurations.` in front when it lacks it."""
     try:
         url, output = flake.rsplit('#', 1)
     except ValueError as e:

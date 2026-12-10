@@ -181,10 +181,10 @@ def sent_version(handle):
 
 
 def test_only_an_inline_cluster_is_sent_as_v1(qrexec):
-    """An old switch drops a field it does not know, and would build the template flake an
-    inline cluster does not have. v1 makes it refuse instead, and everything else still goes
-    as v0, so an old switch takes every switch that does not need a new one, including the
-    one that installs it."""
+    """An old switch drops a field it does not know. It would then try to build a template
+    flake, which an inline cluster does not have. Sending v1 makes it refuse instead.
+    Everything else still goes as v0, so an old switch takes every switch that does not
+    need a new one. That includes the switch that installs the new one."""
     for blob, version in ((BLOB, b"v0"), (INLINE_BLOB, b"v1")):
         fake = qrexec()
         switch_protocol("test-template", blob, [])
@@ -192,8 +192,8 @@ def test_only_an_inline_cluster_is_sent_as_v1(qrexec):
 
 
 class RefusingStdin(Stdin):
-    """What the admin's end of the pipe does once the service has exited after reading the
-    version line: every further write fails, and so does the close that flushes."""
+    """Behaves like the admin's end of the pipe after the service has exited on the version
+    line. Every further write fails, and so does the close that flushes."""
 
     def write(self, data):
         if self.getvalue():
@@ -201,7 +201,7 @@ class RefusingStdin(Stdin):
         return super().write(data)
 
     def close(self):
-        # Once. The interpreter closes a BytesIO again when it collects it.
+        # Raises only once, because the interpreter closes a BytesIO again when it collects it.
         if self.getvalue() and not self.was_closed:
             self.was_closed = True
             raise BrokenPipeError(32, "Broken pipe")
@@ -210,7 +210,7 @@ class RefusingStdin(Stdin):
 
 def test_a_template_refusing_v1_is_told_what_to_do(qrexec, tmp_path):
     """An old switch exits 12 right after the version line, while the admin still has the
-    blob and a tar to write. Those writes fail; the status is what says why."""
+    blob and a tar to write. Those writes fail, and the exit status says why."""
     fake = qrexec(returncode=protocol.VersionNotSupportedError.ERROR_CODE)
     fake.handle._stdin = RefusingStdin()
     archive = tmp_path / "outer.tar"

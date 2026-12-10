@@ -36,9 +36,10 @@ from .protocol import ProtocolJson, Flake, VERSIONS, BreakingProtocolError, Unkn
 #
 # This script should untar the tar stream into a directory which local paths are relative to
 
-# The flake each switch generates. A template's, or for a cluster written in the outer config
-# the one flake of all its nubes, so `nixos-rebuild --flake /var/qixos/flake#<nube>` builds any
-# of them, on the template and in an AppVM, whose root is a copy of its template's.
+# The flake each switch generates. For a flake-built cluster it is the template's flake.
+# For an inline cluster it holds every nube, so `nixos-rebuild --flake /var/qixos/flake#<nube>`
+# builds any of them. That works in an AppVM too, because its root is a copy of its
+# template's.
 FLAKE_DIR = "/var/qixos/flake"
 FLAKE_PATH = f"{FLAKE_DIR}/flake.nix"
 # Outside FLAKE_DIR, which nix reads as a path flake and so copies whole into the
@@ -168,7 +169,7 @@ def read_protocol():
                 # It also does not accept symlinks which means the tar dir can't contain those.
                 tf.extractall(path=tar_dir_absolute, filter="data")
             # tarfile stops at the end-of-archive marker, and tar may pad a whole record
-            # past it. Unread, that would be taken for the next tar's length.
+            # past it. Left unread, the padding would be parsed as the next tar's length.
             while reader.read(1 << 16):
                 pass
             # Need to make non-git dirs into git repos for nix to see them properly
@@ -279,13 +280,13 @@ INPUT_OUTER_NAME = "outer"
 
 
 def inline_input_lines(inline, input_name: str) -> list[str]:
-    """One input of an inline cluster, as lines of a flake's `inputs`."""
+    """Return one input of an inline cluster as lines of a flake's `inputs`."""
     given = inline.inputs[input_name]
-    # A shipped directory is the input whole; a url is as the outer config wrote it.
+    # A shipped directory is the whole input. A url is used as the outer config wrote it.
     url = f"git+file://{LOCAL_REPOS_DIR / given.dir_name}" if given.dir_name is not None else given.url
     lines = [f'''{input_name} = {{ url = "{url}"; flake = {"true" if given.flake else "false"}; }};''']
     if given.flake:
-        # One nixpkgs and one core in a cluster.
+        # Flake inputs follow the cluster's nixpkgs and qixCore, so a cluster has one of each.
         lines += [
             f'''{input_name}.inputs.{shared}.follows = "{shared}";'''
             for shared in INPUT_FOLLOWED_FROM_TEMPLATE if input_name not in INPUT_FOLLOWED_FROM_TEMPLATE
@@ -294,19 +295,19 @@ def inline_input_lines(inline, input_name: str) -> list[str]:
 
 
 def generate_inline_flake(protocol: ProtocolJson, declared: list[str] | None = None):
-    """The one flake of a cluster whose nubes are written in the outer config, at FLAKE_DIR.
+    """Write the flake of an inline cluster to FLAKE_DIR.
 
-    It has a nixosConfiguration for the template and for each AppVM, each its nube's function
-    called with the cluster's inputs, so the cluster has one lock and every nube is built
-    against the same pins. `declared` leaves the other inputs out, for a template that is to
-    switch before they are fetched.
+    The flake has a nixosConfiguration for the template and one for each AppVM. Each is its
+    nube's function called with the cluster's inputs, so the cluster has one lock and every
+    nube is built against the same pins. When `declared` is given, the flake declares only
+    those inputs. That is for a template that switches before the others are fetched.
     """
     inline = protocol.inline
     lines = [f'''{INPUT_OUTER_NAME}.url = "git+file://{LOCAL_REPOS_DIR / inline.outer_dir}";''']
     for input_name in inline.inputs:
         if declared is None or input_name in declared:
             lines += inline_input_lines(inline, input_name)
-    # Quoted, because a qube name may contain a dot and nix would read it as a path.
+    # Quoted, because a qube name may contain a dot, which nix would read as an attribute path.
     nube_exprs = {"template": inline.template, **{f'"{name}"': nube_expr for name, nube_expr in inline.appvms.items()}}
 
     flake = Template('''{
@@ -329,7 +330,7 @@ def generate_inline_flake(protocol: ProtocolJson, declared: list[str] | None = N
 }''').substitute(
         inputs="\n    ".join(lines),
         INPUT_OUTER_NAME=INPUT_OUTER_NAME,
-        # Quoted by segment: a config may be named what nix would not read as an identifier.
+        # Each segment is quoted, because a config's name need not be a nix identifier.
         outer_attribute=".".join(f'"{segment}"' for segment in inline.outer_output.split(".")),
         configurations="\n        ".join(f"{key} = mkNubeSystem (({nube_expr}) clusterInputs);" for key, nube_expr in nube_exprs.items()),
     )
@@ -339,26 +340,27 @@ def generate_inline_flake(protocol: ProtocolJson, declared: list[str] | None = N
 
 
 def inline_inputs_to_refresh(protocol: ProtocolJson) -> list[str]:
-    """The inputs that name a tree edited in place: what this switch shipped, and a config
-    vault's live ref. Their urls never change, so a plain lock would keep the tree it
-    first saw, and whoever edited one meant the change."""
+    """Return the inputs that name a tree edited in place. Those are the directories this
+    switch shipped and any input on a config vault's live ref. Their urls never change, so
+    a plain lock would keep the tree it first saw."""
     return [INPUT_OUTER_NAME] + [
         name for name, given in protocol.inline.inputs.items() if given.dir_name is not None or given.live
     ]
 
 
 def template_own_inputs(inline) -> list[str]:
-    """The inputs an inline cluster's template is built with when `template.usesInputs` is set."""
+    """Return the inputs an inline cluster's template is built with when `template.usesInputs` is set."""
     return [name for name in inline.inputs if name in inline.template_uses_inputs or name in INPUT_FOLLOWED_FROM_TEMPLATE]
 
 
 def lock_inline_flake(protocol: ProtocolJson, declared: list[str] | None, update: bool, moving: list[str]):
-    """Write an inline cluster's flake and lock it, keeping the previous flake.nix if the lock fails.
+    """Write an inline cluster's flake and lock it. If the lock fails, put the previous
+    flake.nix back.
 
-    So that flake.nix and flake.lock on disk always go together, which
-    `inputs_before_the_switch` relies on. Otherwise an input that cannot be fetched even
-    after the switch would read as pinned from then on and be fetched before it, and one
-    broken input of the AppVMs would stop the template switching too.
+    `inputs_before_the_switch` relies on flake.nix and flake.lock on disk always going
+    together. Without the restore, an AppVM input that cannot be fetched would read as
+    pinned on the next switch. It would then be fetched before the template switches, and
+    the template would fail along with its AppVMs.
     """
     try:
         with open(FLAKE_PATH) as f:
@@ -378,28 +380,32 @@ def lock_inline_flake(protocol: ProtocolJson, declared: list[str] | None, update
 
 
 # TODO: an inline cluster's inputs are pinned by their urls and by this template's own lock.
-# A lock per inline cluster kept with the outer config, made where relock makes locks, would
-# also pin what the inputs themselves depend on, which a url cannot, and survive the
-# template being recreated.
+# A lock per inline cluster, kept with the outer config and made where relock makes locks,
+# would also pin the inputs' own dependencies and would survive recreating the template.
 def inputs_before_the_switch(protocol: ProtocolJson) -> list[str] | None:
-    """What an inline cluster's flake declares while its template is built, or None for all.
+    """Return the inputs an inline cluster's flake declares while its template is built.
+    None means all of them.
 
-    With `template.usesInputs` set: those, nixpkgs and qixCore, and every other input the flake's
-    lock already pins as it is written now.
+    With `template.usesInputs` set, the flake declares those inputs, nixpkgs and qixCore. It
+    also declares every other input that the lock already pins as it is written now.
 
-    The last part keeps the pins. Locking a flake drops from its lock every input the flake
-    does not declare, so an input left out here would be locked afresh after the switch,
-    and an input on a branch would move on every switch. Declaring it costs no fetch, which
-    is the nix behaviour this rests on: an input the lock already has, written as when it
-    was locked, is neither fetched by `nix flake lock` nor by `nix flake update` of other
-    inputs, nor by an evaluation that does not use it; that also holds when one of its own
-    inputs follows an input that moved. Checked against nix 2.34 on 2026-12-09.
+    Those other inputs are declared to keep their pins. Locking a flake drops every input
+    the flake does not declare from its lock. An input left out here would be locked afresh
+    after the switch, so an input on a branch would move on every switch.
 
-    "Pins as it is written now" is read off the last flake.nix, which relies on that file
-    always being the one its lock was made from: `lock_inline_flake` puts the previous one
-    back when a lock fails. A switch that dies between writing and locking breaks that, and
-    then an input is either locked before the switch or dropped and locked after it; either
-    way a moving url moves once or the switch fails, nothing else.
+    Declaring them costs no fetch, and that relies on how nix behaves. Nix does not fetch an
+    input that the lock already has, written as when it was locked, unless that input is
+    updated or used. `nix flake lock` does not fetch it, `nix flake update` of other inputs
+    does not, and an evaluation that does not use it does not. This also holds when one of
+    its own inputs follows an input that moved. Checked against nix 2.34 on 2026-12-09, and
+    tests/test_nix_behaviour.py checks it in every build.
+
+    Whether the lock pins an input as written is read off the last flake.nix. That relies on
+    the file always being the one its lock was made from, which is why `lock_inline_flake`
+    restores the previous one when a lock fails. A switch that dies between writing and
+    locking breaks this. An input is then either locked before the switch, or dropped and
+    locked after it. The worst that follows is that a moving url moves once or that the
+    switch fails.
     """
     inline = protocol.inline
     if inline.template_uses_inputs is None:
@@ -481,12 +487,12 @@ def oom_kills():
 
 
 def lock_flake(flake_dir, update_lockfile: bool, always: list[str] = []):
-    """Lock a generated flake. `always` names inputs to re-read whatever the lock says."""
+    """Lock a generated flake. `always` names inputs that are read again whatever the lock says."""
     if update_lockfile:
         lock_args = ["nix", "flake", "update", "--allow-dirty-locks", "--refresh", "--flake", str(flake_dir)]
     elif always:
-        # --refresh, or nix answers from its cache of where a ref pointed a moment ago, and
-        # an edit to a vault's live ref since the last switch is not seen.
+        # Without --refresh nix answers from its cache of where a ref pointed, and misses an
+        # edit to a vault's live ref made since the last switch.
         lock_args = ["nix", "flake", "update", *always, "--allow-dirty-locks", "--refresh", "--flake", str(flake_dir)]
     else:
         lock_args = ["nix", "flake", "lock", "--allow-dirty-locks", str(flake_dir)]
@@ -543,8 +549,8 @@ def activate_template():
 
 
 def forget_removed_appvms(appvm_names, flake_per_appvm: bool = True):
-    """Drop what was kept for AppVMs that have left the cluster, and every AppVM's own flake
-    when the cluster no longer has one per AppVM.
+    """Drop what was kept for AppVMs that have left the cluster. When the cluster has no
+    flake per AppVM, drop every AppVM's own flake as well.
 
     The out-link is the only thing holding such an AppVM's closure in the store.
     """
@@ -566,12 +572,12 @@ def build_and_switch(protocol: ProtocolJson):
         declared = inputs_before_the_switch(protocol)
         moving = inline_inputs_to_refresh(protocol)
         if declared is not None:
-            # Only what the template is built with moves now, --update included; the rest
-            # moves after the switch.
+            # Only the inputs the template is built with move now, also under --update. The
+            # rest move after the switch.
             own = [INPUT_OUTER_NAME, *template_own_inputs(protocol.inline)]
             lock_inline_flake(protocol, declared, False, own if protocol.update_lockfile else [name for name in moving if name in own])
         else:
-            # Every other input holds at what this lock already says, until --update.
+            # Every other input stays at what the lock already says, until --update.
             lock_inline_flake(protocol, None, protocol.update_lockfile, moving)
     log(f"switching to new flake configuration at {FLAKE_DIR}/flake.nix\nThis may take a while...")
     run_build(
@@ -592,17 +598,17 @@ def build_and_switch(protocol: ProtocolJson):
     template_input = locked_template_input() if protocol.inline is None else None
 
     if declared is not None:
-        # The rest of the cluster's inputs, now that what the template's new configuration
-        # provides is running: what is missing, and what is to move.
+        # The template's new configuration is running now, so the rest of the cluster's
+        # inputs can be fetched. This lock adds the missing ones and moves the ones due to move.
         try:
             own = template_own_inputs(protocol.inline)
             rest = [name for name in protocol.inline.inputs if name not in own]
-            # Locking adds whatever is missing, so only what is to move is named.
+            # Locking adds the missing inputs by itself, so only the inputs that should move are named.
             refresh = inline_inputs_to_refresh(protocol)
             lock_inline_flake(protocol, None, False, rest if protocol.update_lockfile else [name for name in rest if name in refresh])
         except (NixosRebuildError, OSError) as e:
             log(e)
-            # The template did switch, so this is its AppVMs' failure and not its own.
+            # The template did switch, so this failure is reported as its AppVMs'.
             raise AppVmBuildError(f"the template switched but the rest of its cluster's inputs could not be locked, so no AppVM was built: {e}")
 
     # One nix at a time. Each evaluates a whole NixOS system, and several at once is the

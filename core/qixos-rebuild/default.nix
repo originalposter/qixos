@@ -50,7 +50,7 @@ in
   qixosRebuild = mkQixosRebuild {
     extraDeps = [ qubes-core-admin-client ];
     # git, since a localFlake's tree is found by its git root, as on the admin.
-    # nix, to apply the outer config's projection in a test: evaluation alone needs no store.
+    # nix, because some tests run real nix. They need no store outside their tmp_path.
     extraCheckInputs = [ python3Packages.pytest git nix ];
     extraChecks = "PYTHONPATH=$PWD/src:$PYTHONPATH pytest tests/";
   };

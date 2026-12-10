@@ -32,7 +32,7 @@ type FlakeSource = str
 type VmName = str
 type DirName = str
 type Output = str
-# A nix expression, written into a generated flake as it is.
+# A nix expression that is written into a generated flake unchanged.
 type NixExpr = str
 
 
@@ -47,27 +47,29 @@ class FlakeAndDir(BaseModel):
 
 
 class InlineInput(BaseModel):
-    """One input of an inline cluster's generated flakes: a url, or a shipped dir that is
-    the input whole."""
+    """One input of an inline cluster's generated flake. It is a url, or the name of a
+    shipped directory that is the whole input."""
     url: str | None = None
     dir_name: DirName | None = None
     flake: bool = True
-    # A url that names a tree someone edits in place, a config vault's live ref: read
-    # again on every switch, as a shipped dir is, where any other url holds until --update.
+    # True for a url on a config vault's live ref, which is a tree someone edits in place.
+    # The switch reads it again every time, as it does a shipped directory. Any other url
+    # stays at what the lock says until --update.
     live: bool = False
 
 
 class InlineNubes(BaseModel):
-    """An inline cluster: where the outer config is, its inputs, and for each nube the nix
-    expression that reaches its `nube` function from `config`, the outer config's applied
-    output."""
-    # The shipped dir holding the outer config's flake.nix, and its lock if it has one.
+    """An inline cluster as the template receives it. It says where the outer config is and
+    lists the cluster's inputs. For each nube it gives the nix expression that reaches the
+    nube's `nube` function from `config`, which is the outer config's output being applied."""
+    # The shipped directory that holds the outer config's flake.nix, and its flake.lock if
+    # it has one.
     outer_dir: DirName
     # The `qixosConfigurations.<name>` being applied.
     outer_output: Output
     inputs: dict[str, InlineInput]
-    # The inputs the template itself is built with, beside nixpkgs and qixCore. None for
-    # all of them.
+    # The inputs the template itself is built with, besides nixpkgs and qixCore. None
+    # means all of them.
     template_uses_inputs: list[str] | None = None
     template: NixExpr
     appvms: dict[VmName, NixExpr]
@@ -84,9 +86,9 @@ class ProtocolJson(BaseModel):
     tar_dirs: list[DirName]
     update_lockfile: bool
     standalone: bool = False
-    # v1. Set when the cluster's nubes are written in the outer config, and the AppVM
-    # dicts above are then empty. A v0 switch does not know the field and pydantic would
-    # drop it, so a blob that has it goes as v1 and an old switch refuses it.
+    # Set when the cluster's nubes are written in the outer config. The AppVM dicts above
+    # are then empty. A v0 switch does not know this field and pydantic would drop it
+    # silently, so a blob that has it is sent as v1, which an old switch refuses.
     inline: "InlineNubes | None" = None
 
     @model_validator(mode="after")
@@ -96,9 +98,9 @@ class ProtocolJson(BaseModel):
         return self
 
 
-# What a current qixos.Switch takes. A blob without inline nubes is a v0 blob and is sent
-# as one, so a template whose switch predates v1 keeps taking every other switch, among
-# them the one that installs a current switch.
+# The versions a current qixos.Switch accepts. A blob without inline nubes is sent as v0,
+# so a template with an older switch still takes it. That includes the switch that
+# installs a current qixos.Switch.
 VERSIONS = (0, 1)
 
 

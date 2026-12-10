@@ -75,9 +75,10 @@ def plan(config: QixosConfig, qixos_config_dir: Path) -> Plan:
     ] + list(config.standalone_nubes.items())
 
     result = Plan({}, {}, [])
-    # An inline cluster has no flake of its own to re-lock, but an input of it that is a
-    # flake edited in place has a flake.lock of its own: a directory, shipped as it is, and
-    # a vault's live ref. Its other inputs are urls, which the template's lock holds.
+    # An inline cluster has no flake of its own to re-lock. One of its inputs can still be
+    # a flake that is edited in place and has its own flake.lock. That is a directory input
+    # or an input on a vault's live ref, and those are planned here. Its other inputs are
+    # urls, which the template's lock holds.
     inline = [cluster for cluster in config.nube_clusters.values() if cluster.template.inline]
     inline += [standalone for standalone in config.standalone_nubes.values() if standalone.inline]
     for owner in inline:

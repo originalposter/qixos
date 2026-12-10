@@ -120,10 +120,9 @@ PINS = {"nixpkgs": "nixpkgs/nixos-unstable", "qixCore": "github:example/qixos"}
 
 
 def test_the_admin_reads_an_inline_nube_without_calling_it(tmp_path):
-    """The projection is all that stands between the admin and a nube's configuration.
+    """The projection is all that keeps the admin from evaluating a nube's configuration.
 
-    Each `nube` here throws when forced, let alone called, and one cluster is a value that
-    throws as a whole, as an input's would be. Evaluating must still give the properties.
+    Each `nube` here throws when it is forced. The evaluation must still give the properties.
     """
     outer = """
       {
@@ -171,8 +170,8 @@ def test_an_inline_nube_takes_no_flakes():
 
 
 def test_a_cluster_is_all_inline_or_all_flakes():
-    """An inline template pins nixpkgs and qixCore for inline AppVMs, and a flake template
-    is what flake AppVMs follow, so neither kind of AppVM has a pin in the other's cluster."""
+    """Inline AppVMs take nixpkgs and qixCore from their cluster's inputs, and flake AppVMs
+    follow their template's flake. Neither kind has a pin in the other kind of cluster."""
     with pytest.raises(ConfigError):
         NubeClusterConfig.model_validate({"inputs": PINS, "template": INLINE, "appVms": {"a": nube(AppVMConfig).model_dump()}})
 
@@ -190,15 +189,15 @@ def test_an_inline_clusters_inputs_are_checked(inputs):
 
 
 def test_inputs_on_a_cluster_built_from_flakes_are_refused():
-    """They read like the cluster's pins and would be ignored."""
+    """Such inputs read like the cluster's pins and would do nothing."""
     flake_nube = nube(TemplateVMConfig).model_dump()
     with pytest.raises(ConfigError):
         NubeClusterConfig.model_validate({"inputs": PINS, "template": flake_nube, "appVms": {}})
 
 
 def test_a_templates_inputs_are_some_of_its_clusters():
-    """Which of the cluster's inputs the template itself uses, so it can switch before the
-    others are fetched."""
+    """`usesInputs` names the cluster inputs the template itself uses, so that it can switch
+    before the others are fetched."""
     def cluster(template):
         return NubeClusterConfig.model_validate({"inputs": {**PINS, "community": "github:example/community"}, "template": template, "appVms": {}})
 

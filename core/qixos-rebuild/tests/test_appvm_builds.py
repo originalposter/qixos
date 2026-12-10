@@ -296,9 +296,9 @@ def is_lock(args):
 
 
 def test_an_inline_cluster_is_one_flake_with_every_nube_in_it(switch, dirs):
-    """One flake, one lock and one place to rebuild any nube of the cluster from, where a
-    flake-built cluster has a flake per AppVM. That the flake is valid and gives each nube
-    its configuration is test_nix_behaviour's, against real nix."""
+    """An inline cluster has one flake and one lock, and any of its nubes can be rebuilt
+    from that flake. A flake-built cluster has a flake per AppVM instead. test_nix_behaviour
+    checks against real nix that the flake is valid and gives each nube its configuration."""
     (dirs.appvm_flakes / "old").mkdir(parents=True)  # left by the cluster's flake-built past
     nix, status = switch(inline_cluster("a", "work.dev"))
 
@@ -307,7 +307,7 @@ def test_an_inline_cluster_is_one_flake_with_every_nube_in_it(switch, dirs):
     assert "template = mkNubeSystem" in flake
     # Quoted, because a qube name may contain a dot and nix would read it as a path.
     assert '"a" = mkNubeSystem' in flake and '"work.dev" = mkNubeSystem' in flake
-    # Each AppVM is built from it by a nix of its own, and locked nowhere else.
+    # Each AppVM is built from that flake by its own nix run, and nothing else is locked.
     for name in ("a", "work.dev"):
         build = nix.calls[nix.index(builds(name))]
         assert build[2].startswith(f'{dirs.flake}#nixosConfigurations."{name}".')
@@ -316,32 +316,33 @@ def test_an_inline_cluster_is_one_flake_with_every_nube_in_it(switch, dirs):
 
 
 def test_trees_edited_in_place_are_read_again_on_every_switch_and_nothing_else_moves(switch, dirs):
-    """What the switch shipped and a vault's live ref have urls that never change, so a
-    plain lock would keep the old tree. A remote, and a vault on a branch, hold at what
-    the template's lock says until --update."""
+    """The directories a switch ships and a vault's live ref have urls that never change,
+    so a plain lock would keep the old tree. They are updated by name on every switch. A
+    remote, and a vault on a branch, stay at what the template's lock says until --update."""
     nix, _ = switch(inline_cluster())
 
     lock = nix.calls[nix.index(is_lock)]
     assert lock[:6] == ["nix", "flake", "update", "outer", "community", "draft"]
     assert lock[6].startswith("--")
-    # Or a vault edited since the last switch is answered from nix's cache of the ref.
+    # Without --refresh, nix would answer from its cache and miss an edit to the vault.
     assert "--refresh" in lock
 
 
 def test_a_template_with_inputs_of_its_own_switches_before_the_rest_are_fetched(switch, dirs):
     """An input may only be fetchable through something the template's new configuration
-    provides, split-ssh for a private repo. So the flake declares only what the template
-    uses while it is built, and the rest are added and locked once it has activated."""
+    provides, such as split-ssh for a private repo. So the flake declares only what the
+    template uses while the template is built. The rest are added and locked after it has
+    activated."""
     nix, status = switch(inline_cluster("a", template_uses_inputs=["community"]))
 
     assert status == 0
     locks = [i for i, args in enumerate(nix.calls) if is_lock(args)]
     assert nix.calls[locks[0]][:5] == ["nix", "flake", "update", "outer", "community"]
     assert locks[0] < nix.index(is_rebuild) < nix.index(is_activation) < locks[1]
-    # Of the rest only the tree edited in place is named; what is missing, locking adds.
+    # Of the rest, only the tree edited in place is named. Locking adds the missing inputs by itself.
     assert nix.calls[locks[1]][:4] == ["nix", "flake", "update", "draft"]
     assert nix.calls[locks[1]][4].startswith("--")
-    # What is left on disk is the whole cluster, for the AppVMs and for nixos-rebuild.
+    # The flake left on disk declares the whole cluster, for the AppVMs and for nixos-rebuild.
     flake = (dirs.flake / "flake.nix").read_text()
     assert "notes = " in flake and "draft = " in flake
     assert nix.ran(builds("a"))
@@ -349,7 +350,7 @@ def test_a_template_with_inputs_of_its_own_switches_before_the_rest_are_fetched(
 
 @pytest.fixture
 def declared(monkeypatch):
-    """What the flake declared each time it was generated, None for everything."""
+    """Records what the flake declared each time it was generated. None stands for every input."""
     seen = []
     generate = qixos_switch.generate_inline_flake
 
@@ -362,11 +363,11 @@ def declared(monkeypatch):
 
 
 def test_what_is_already_locked_as_written_keeps_its_pin_while_the_template_switches(switch, declared):
-    """Locking a flake drops from its lock what the flake does not declare, so the template
-    is built with every input already locked as written, and the rest after it switched.
-    Left out, an input on a branch would be locked afresh, and move, on every switch; kept
-    in once its url changed, it would be fetched before the template's new configuration
-    is up."""
+    """Locking a flake drops from its lock what the flake does not declare. So the template
+    is built with every input that is already locked as written, and the rest are locked
+    after it has switched. If such an input were left out, an input on a branch would be
+    locked afresh on every switch and move. If an input stayed in after its url changed, it
+    would be fetched before the template's new configuration is up."""
     switch(inline_cluster("a", template_uses_inputs=["community"]))
     switch(inline_cluster("a", template_uses_inputs=["community"]))
     moved = inline_cluster("a", template_uses_inputs=["community"])
@@ -380,9 +381,10 @@ def test_what_is_already_locked_as_written_keeps_its_pin_while_the_template_swit
 
 
 def test_a_failed_lock_leaves_the_last_flake_that_was_locked(switch, dirs, declared):
-    """flake.nix is read back as what the lock pins, so a lock that fails must not leave a
-    newer one. Otherwise an input only the AppVMs use, broken for good, would read as pinned
-    and be fetched before the template's switch from then on, failing the template too."""
+    """flake.nix is read back as what the lock pins, so a failed lock must not leave a
+    newer flake.nix behind. Otherwise a permanently broken input that only the AppVMs use
+    would read as pinned. It would then be fetched before the template's switch and fail
+    the template too."""
     switch(inline_cluster("a", template_uses_inputs=["community"]))
     broken = inline_cluster("a", template_uses_inputs=["community"])
     broken.inline.inputs["notes"].url = "git+ssh://vault.qube/gone"
@@ -395,10 +397,10 @@ def test_a_failed_lock_leaves_the_last_flake_that_was_locked(switch, dirs, decla
 
     _, status = switch(broken, failing=after_activation)
     assert status == protocol.AppVmBuildError.ERROR_CODE
-    # What is left is what the switch's first step locked, without the broken input.
+    # The flake left on disk is the one the first lock step locked, without the broken input.
     assert "vault.qube/gone" not in (dirs.flake / "flake.nix").read_text()
 
-    # The next switch still locks the broken input after the template's, not before it.
+    # The next switch still locks the broken input after the template has switched, not before.
     switch(broken)
     assert "notes" not in declared[-2]
 
@@ -429,8 +431,9 @@ def test_inputs_that_cannot_be_locked_after_the_switch_cost_the_appvms_not_the_t
 
 
 def test_only_its_own_part_of_the_outer_config_is_shipped_to_a_cluster(tmp_path, monkeypatch):
-    """A cluster written in clusters/<name>.nix stays out of every other cluster's template,
-    and so does everything git would not take: this all lands in the cluster's store."""
+    """A cluster written in clusters/<name>.nix is not shipped to any other cluster's
+    template, and neither is anything git would not take. Everything shipped lands in the
+    cluster's store."""
     subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
     (tmp_path / ".gitignore").write_text("secret.nix\n")
     outer = tmp_path / "outer"
@@ -466,9 +469,9 @@ def test_only_its_own_part_of_the_outer_config_is_shipped_to_a_cluster(tmp_path,
     assert sent[blob.inline.outer_dir] == ["clusters/c.nix", "clusters/c/more.nix", "flake.lock", "flake.nix"]
     assert blob.inline.outer_output == "qixosConfigurations.x"
     assert blob.inline.template_uses_inputs == ["mine"]
-    # A directory input goes alone, not with the repository around it.
+    # A directory input is shipped alone, without the repository around it.
     assert sent[blob.inline.inputs["mine"].dir_name] == ["mine.nix"]
-    # Only a vault's live ref is a tree edited in place; a branch of one is a remote.
+    # Only a vault's live ref counts as a tree edited in place. A branch of a vault is a remote.
     assert {name for name, given in blob.inline.inputs.items() if given.live} == {"draft"}
     assert protocol.version(blob) == 1
     assert blob.inline.appvms == {"a": 'config.nubeClusters."c".appVms."a".nube'}
@@ -476,8 +479,8 @@ def test_only_its_own_part_of_the_outer_config_is_shipped_to_a_cluster(tmp_path,
 
 def test_a_tar_padded_past_its_end_does_not_spill_into_the_next(monkeypatch, tmp_path):
     """tarfile stops reading at a tar's end-of-archive marker, and tar may pad a whole
-    record past it. What is left has to be read too, or it is taken for the next tar's
-    length and the switch fails as a broken protocol."""
+    record past it. The padding has to be read too. Otherwise it is parsed as the next
+    tar's length and the switch fails as a broken protocol."""
     def archive(name):
         out = io.BytesIO()
         with tarfile.open(fileobj=out, mode="w") as tar:
