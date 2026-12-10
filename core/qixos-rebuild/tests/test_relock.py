@@ -68,6 +68,30 @@ def test_each_live_flake_is_relocked_once():
     assert [name for name, _ in p.skipped] == ["b-template"]
 
 
+def test_an_inline_clusters_flakes_edited_in_place_are_relocked(repo):
+    """An inline cluster has no flake of its own. A directory input and an input on a
+    vault's live ref can still be flakes with their own locks, and nothing else would move
+    those. A remote is held by the template's lock, and plain files have no lock."""
+    inline = {"properties": {"label": "red"}, "inline": True}
+    inputs = {
+        "nixpkgs": "nixpkgs/nixos-unstable",
+        "qixCore": "github:example/qixos",
+        "mine": {"path": "../nubes/a"},
+        "files": {"path": "../nubes/b", "flake": False},
+        "draft": f"git+ssh://vault.qube/nubes?{LIVE}&dir=x",
+        "notes": {"url": f"git+ssh://vault.qube/notes?{LIVE}", "flake": False},
+        "branch": "git+ssh://vault.qube/nubes?ref=refs/heads/main&dir=y",
+    }
+    p = plan(config(
+        clusters={"c": {"inputs": inputs, "template": inline, "appVms": {"a": inline}}},
+        standalones={"s": {**inline, "inputs": {"nixpkgs": "n", "qixCore": "q", "also": f"git+ssh://vault.qube/nubes?{LIVE}&dir=z"}}},
+    ), repo / "outer")
+
+    assert p.local == {repo.resolve(): ["nubes/a"]}
+    assert p.vaults == {("vault", "nubes"): ["x", "z"]}
+    assert p.skipped == []
+
+
 def test_the_repo_is_named_the_way_the_git_client_names_it():
     # qubes-git-client asks the vault for basename(path, ".git"), so a lock has to be
     # written into the repo a fetch of the same url reads.

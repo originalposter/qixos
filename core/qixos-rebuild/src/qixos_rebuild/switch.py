@@ -5,15 +5,15 @@ import os
 import hashlib
 
 from qixos_rebuild.errors import LocalFlakeError, QixosSwitchError
-from .config import LocalFlake, QixosConfig, NubeClusterConfig, StandaloneVMConfig
+from .config import ClusterInput, live_vault_flake, LocalFlake, QixosConfig, NubeClusterConfig, StandaloneVMConfig, split_flake_argument
 from qubesadmin.app import QubesBase
 from pathlib import Path
-from qixos_rebuild.qrexec.protocol import ProtocolJson, Flake, FlakeAndDir, OomKillerError, AppVmBuildError, SWITCH_LOG_PATH
+from qixos_rebuild.qrexec.protocol import ProtocolJson, Flake, FlakeAndDir, InlineInput, InlineNubes, OomKillerError, AppVmBuildError, VersionNotSupportedError, SWITCH_LOG_PATH
+from qixos_rebuild.qrexec import protocol
 
 QREXEC_SERVICE = "qixos.Switch"
 REMOTE_SWITCH_ARGUMENT = "REMOTE"
 LOCAL_SWITCH_ARGUMENT = "LOCAL"
-PROTOCOL_VERSION = "v0"
 
 
 log = logging.getLogger("qixos.switch")
@@ -144,36 +144,57 @@ def switch_protocol(tmpl_name: str, blob: ProtocolJson, tardirs: list[Path]):
     blob_bytes = blob.model_dump_json().encode("utf-8")
     blob_length = len(blob_bytes)
 
-    # 1. Send version
-    qrexec_proc.stdin.write((f"{PROTOCOL_VERSION}" + '\n').encode())
+    # The lowest version that can carry the blob. A template running an older qixos.Switch
+    # then still takes every switch that does not need the newer one.
+    version = protocol.version(blob)
 
-    # 2. Send blob length
-    qrexec_proc.stdin.write((str(blob_length) + '\n').encode())
-    qrexec_proc.stdin.flush()
+    def send():
+        # 1. Send version
+        qrexec_proc.stdin.write((f"v{version}" + '\n').encode())
 
-    log.info("sending json blob %s", blob_bytes)
-    # 3. Send the json blob
-    qrexec_proc.stdin.write(blob_bytes)
-    qrexec_proc.stdin.flush()
-
-    # 4. Each path in tardirs corresponds to the json_blob.tar_dirs in the same order
-    for tardir in tardirs:
-        log.info("trying to send tardir %s", tardir)
-        # 5. Send a line containing an ascii encoded integer, B, of the number of bytes
-        tar_size = os.path.getsize(tardir)
-        log.info("sending directory size %s", tar_size)
-        qrexec_proc.stdin.write((str(tar_size) + '\n').encode())
+        # 2. Send blob length
+        qrexec_proc.stdin.write((str(blob_length) + '\n').encode())
         qrexec_proc.stdin.flush()
 
-        log.info("sending tar file %s", tardir)
-        # 6. Send a stream of B bytes of a tar stream
-        with open(tardir, "rb") as f:
-            while chunk := f.read(8192):
-                qrexec_proc.stdin.write(chunk)
+        log.info("sending json blob %s", blob_bytes)
+        # 3. Send the json blob
+        qrexec_proc.stdin.write(blob_bytes)
         qrexec_proc.stdin.flush()
+
+        # 4. Each path in tardirs corresponds to the json_blob.tar_dirs in the same order
+        for tardir in tardirs:
+            log.info("trying to send tardir %s", tardir)
+            # 5. Send a line containing an ascii encoded integer, B, of the number of bytes
+            tar_size = os.path.getsize(tardir)
+            log.info("sending directory size %s", tar_size)
+            qrexec_proc.stdin.write((str(tar_size) + '\n').encode())
+            qrexec_proc.stdin.flush()
+
+            log.info("sending tar file %s", tardir)
+            # 6. Send a stream of B bytes of a tar stream
+            with open(tardir, "rb") as f:
+                while chunk := f.read(8192):
+                    qrexec_proc.stdin.write(chunk)
+            qrexec_proc.stdin.flush()
+
+        qrexec_proc.stdin.close()
+
+    # A service that exits before it has read everything leaves the stream without a
+    # reader, and the next write raises BrokenPipeError. An old qixos.Switch that refuses the
+    # version line does that. The exit status is still the only account of what happened,
+    # so sending stops and the status is read as for any other switch.
+    sent = False
+    try:
+        send()
+        sent = True
+    except BrokenPipeError:
+        log.info("[%s] stopped reading before the switch was fully sent", tmpl_name)
+        try:
+            qrexec_proc.stdin.close()
+        except BrokenPipeError:
+            pass
 
     log.info(f"waiting for qixos.Switch to finish on [{tmpl_name}]...")
-    qrexec_proc.stdin.close()
     exit_code = qrexec_proc.wait()
     if exit_code != 0:
         if exit_code == OomKillerError.ERROR_CODE:
@@ -181,14 +202,108 @@ def switch_protocol(tmpl_name: str, blob: ProtocolJson, tardirs: list[Path]):
         if exit_code == AppVmBuildError.ERROR_CODE:
             raise AppVmBuildError(f"[{tmpl_name}] switched, but some of its AppVMs failed to build. Those are left on the configuration they last built successfully. Which ones is in {SWITCH_LOG_PATH} on [{tmpl_name}]")
 
+        if exit_code == VersionNotSupportedError.ERROR_CODE and version > 0:
+            raise QixosSwitchError(
+                f"[{tmpl_name}] runs a qixos.Switch from before inline nubes, which refused protocol "
+                f"v{version} (exit status {exit_code}). A template runs the switch its last switch "
+                f"installed, so: switch it once from a flake that pins a qixCore that knows inline "
+                f"nubes, which installs that switch, and then switch again with this config"
+            )
+
         log.error("qixos.Switch call for [%s] failed with: %s", tmpl_name, exit_code)
         raise QixosSwitchError(f"qixos.Switch call for [{tmpl_name}] failed with {exit_code}")
+
+    if not sent:
+        # The service stopped reading and still exited 0, so it did not switch to what was
+        # sent. The template must not be shut down as if it had switched.
+        raise QixosSwitchError(f"[{tmpl_name}]'s qixos.Switch exited 0 without reading the whole switch")
 
     log.info("[%s] qixos.Switch finished successfully", tmpl_name)
 
 
-def ping_standalone(standalone_name: str, standalone_config: StandaloneVMConfig, qixos_config_dir: Path, update_lockfile: bool):
+def _tar_git_files(directory: Path, pathspecs: list[str]) -> Path:
+    """Tar the files under directory that match pathspecs, as `git add -A` would take them.
+
+    Files that .gitignore excludes stay on the admin, as for a localFlake. Symlinks are
+    left out. The template refuses a tar with a symlink that points outside it, and
+    following one here would ship whatever it points at.
+    """
+    try:
+        # core.fsmonitor is off, because it is the one setting in a checkout's own .git/config
+        # that makes ls-files run a program.
+        listed = subprocess.run(
+            ["git", "-C", str(directory), "-c", "core.fsmonitor=false", "ls-files", "-z", "-co", "--exclude-standard", "--", *pathspecs],
+            capture_output=True, check=True,
+        ).stdout
+    except subprocess.CalledProcessError:
+        raise LocalFlakeError.not_in_a_git_repo(directory)
+    files = [f for f in listed.decode().split("\0") if f and not (directory / f).is_symlink() and (directory / f).is_file()]
+    with tempfile.NamedTemporaryFile(suffix=".tar", delete=False) as tmp:
+        try:
+            subprocess.run(["tar", "-C", str(directory), "--null", "-T", "-", "-c"], input="\0".join(files).encode(), stdout=tmp, check=True)
+        except subprocess.CalledProcessError:
+            os.unlink(tmp.name)
+            raise LocalFlakeError.could_not_pack(directory)
+        return Path(tmp.name)
+
+
+def _switch_inline(name: str, inputs: dict[str, ClusterInput], template: str, appvms: dict[str, str], outer_output: str,
+                   qixos_config_dir: Path, update_lockfile: bool, standalone: bool, template_uses_inputs: list[str] | None = None):
+    """Switch a cluster whose nubes are written in the outer config.
+
+    Everything sent to the template lands in the cluster's store, which every nube of the
+    cluster can read. So the template is sent only the outer config's flake.nix, its
+    flake.lock, and the cluster's own file or directory under clusters/. A cluster written
+    in its own file is thereby kept from the other clusters. Their templates never force
+    the import of a file they were not sent. A directory input is sent alone for the same
+    reason.
+    """
+    if not (qixos_config_dir / "flake.nix").is_file():
+        raise LocalFlakeError(f"[{name}] is configured inline, which needs the outer config to be a directory on this admin, and {qixos_config_dir} has no flake.nix")
+    tar_dirs: list[str] = []
+    archived_paths: list[Path] = []
+    try:
+        outer_dir = f"outer-config-{name}"
+        # flake.lock is shipped so that the template reads the outer config's own inputs at
+        # the versions the admin read them.
+        archived_paths.append(_tar_git_files(qixos_config_dir, ["flake.nix", "flake.lock", f"clusters/{name}.nix", f"clusters/{name}/"]))
+        tar_dirs.append(outer_dir)
+
+        shipped = {}
+        for input_name, given in inputs.items():
+            if given.url is not None:
+                live = not isinstance(live_vault_flake(given.url), str)
+                shipped[input_name] = InlineInput(url=given.url, flake=given.flake, live=live)
+                continue
+            directory = (qixos_config_dir / given.path).resolve()
+            digest = hashlib.sha256(str(directory).encode()).hexdigest()[:8]
+            dir_name = f"{directory.name}-{digest}"
+            if dir_name not in tar_dirs:
+                archived_paths.append(_tar_git_files(directory, ["."]))
+                tar_dirs.append(dir_name)
+            shipped[input_name] = InlineInput(dir_name=dir_name, flake=given.flake)
+
+        protocol_blob = ProtocolJson(
+            remote_appvms={},
+            local_appvms={},
+            tar_dirs=tar_dirs,
+            update_lockfile=update_lockfile,
+            standalone=standalone,
+            inline=InlineNubes(outer_dir=outer_dir, outer_output=outer_output, inputs=shipped, template_uses_inputs=template_uses_inputs, template=template, appvms=appvms),
+        )
+        log.info("protocol_blob: %s", protocol_blob.model_dump_json(indent=2))
+        switch_protocol(name, protocol_blob, archived_paths)
+    finally:
+        for archive_path in archived_paths:
+            os.unlink(archive_path)
+
+
+def ping_standalone(standalone_name: str, standalone_config: StandaloneVMConfig, qixos_config_dir: Path, update_lockfile: bool, outer_output: str):
     log.info("ping standalone [%s]", standalone_name)
+    if standalone_config.inline:
+        _switch_inline(standalone_name, standalone_config.inputs, f'config.standaloneNubes."{standalone_name}".nube', {},
+                       outer_output, qixos_config_dir, update_lockfile, True)
+        return
     tar_dirs = []
     archived_paths = []
 
@@ -230,8 +345,14 @@ def ping_standalone(standalone_name: str, standalone_config: StandaloneVMConfig,
         os.unlink(archive_path)
 
 
-def ping_template(tmpl_name: str, cluster_config: NubeClusterConfig, qixos_config_dir: Path, update_lockfile: bool):
+def ping_template(tmpl_name: str, cluster_config: NubeClusterConfig, qixos_config_dir: Path, update_lockfile: bool, outer_output: str):
     log.info("switching template [%s]", tmpl_name)
+    if cluster_config.template.inline:
+        cluster = f'config.nubeClusters."{tmpl_name}"'
+        _switch_inline(tmpl_name, cluster_config.inputs, f'{cluster}.template.nube',
+                       {name: f'{cluster}.appVms."{name}".nube' for name in cluster_config.app_vms},
+                       outer_output, qixos_config_dir, update_lockfile, False, cluster_config.template.uses_inputs)
+        return
     tar_dirs = []
     archived_paths = []
 
@@ -306,6 +427,7 @@ def ping_template(tmpl_name: str, cluster_config: NubeClusterConfig, qixos_confi
 
 def switch_templates(config: QixosConfig, app: QubesBase, flake_argument: str, only: list[str] | None = None, update_lockfile: bool = False):
     log.info("switch templates")
+    _, outer_output = split_flake_argument(flake_argument)
     log.debug("config: ", config)
     switched_something = False
     appvms_failed = []
@@ -325,7 +447,7 @@ def switch_templates(config: QixosConfig, app: QubesBase, flake_argument: str, o
         # The template and the AppVMs that did build are good, so this cluster is shut
         # down to commit them and the rest are still switched.
         try:
-            ping_template(tmpl_name, cluster_config, qixos_config_dir, update_lockfile)
+            ping_template(tmpl_name, cluster_config, qixos_config_dir, update_lockfile, outer_output)
         except AppVmBuildError as e:
             log.error("%s", e)
             appvms_failed.append(tmpl_name)
@@ -345,7 +467,7 @@ def switch_templates(config: QixosConfig, app: QubesBase, flake_argument: str, o
 
         qixos_config_dir = _flake_argument_to_qixos_config_dir(flake_argument)
 
-        ping_standalone(standalone_name, standalone_config, qixos_config_dir, update_lockfile)
+        ping_standalone(standalone_name, standalone_config, qixos_config_dir, update_lockfile, outer_output)
 
         vm.shutdown()
 

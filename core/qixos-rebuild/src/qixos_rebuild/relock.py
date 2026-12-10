@@ -16,9 +16,8 @@ import subprocess
 import sys
 from pathlib import Path, PurePosixPath
 from typing import NamedTuple
-from urllib.parse import unquote, urlsplit
 
-from .config import QixosConfig, VmConfigMixin
+from .config import LocalFlake, QixosConfig, VmConfigMixin, live_vault_flake
 from .errors import LocalFlakeError, RelockError
 from .qrexec.lock_flakes import PROTOCOL_VERSION, VERSION_TOO_NEW, RelockRequest, relock_tree
 from .switch import local_flake_path_and_root, tar
@@ -26,7 +25,6 @@ from .switch import local_flake_path_and_root, tar
 __all__ = ["RelockError", "plan", "relock"]
 
 SERVICE = "qixos.RelockConfigVault"
-LIVE_REF = "refs/qixos/live"
 
 # Where a vault keeps the log of its last relock of a repo. qixos-community's
 # blueprints/config-vault writes it here, and the admin only says where it is.
@@ -53,35 +51,10 @@ class Plan(NamedTuple):
     skipped: Skipped
 
 
-def _query(query: str) -> dict[str, str]:
-    # The first of a repeated key, and `+` left as it is, both as nix reads a url.
-    params: dict[str, str] = {}
-    for part in query.split("&"):
-        key, _, value = part.partition("=")
-        params.setdefault(unquote(key), unquote(value))
-    return params
-
-
 def _vault_flake(nube: VmConfigMixin) -> tuple[VaultName, RepoName, FlakeDir] | Reason:
     """(vault, repo, dir) for a nube built from a vault's live ref, or why it is not."""
     assert nube.remote_flake is not None
-
-    url = urlsplit(nube.remote_flake.url)
-    # Not .hostname, which lowercases, while qube names keep their case.
-    host = url.netloc.rpartition("@")[2].partition(":")[0]
-    if url.scheme != "git+ssh" or not host.endswith(".qube"):
-        return "not in a config vault, so its lock is kept wherever it lives"
-    query = _query(url.query)
-    if "rev" in query:
-        return "pinned to a rev"
-    ref = query.get("ref")
-    if ref != LIVE_REF:
-        return (f"builds from {ref or 'the default branch'} in its vault, and a lock "
-                f"written into the vault's worktree reaches only {LIVE_REF}")
-
-    # basename(path, ".git"), as qubes-git-client names the repo it fetches.
-    repo = PurePosixPath(url.path).name.removesuffix(".git")
-    return host.removesuffix(".qube"), repo, str(PurePosixPath(query.get("dir", ".")))
+    return live_vault_flake(nube.remote_flake.url)
 
 
 def _add(dirs: list[FlakeDir], flake_dir: FlakeDir):
@@ -102,7 +75,27 @@ def plan(config: QixosConfig, qixos_config_dir: Path) -> Plan:
     ] + list(config.standalone_nubes.items())
 
     result = Plan({}, {}, [])
+    # An inline cluster has no flake of its own to re-lock. One of its inputs can still be
+    # a flake that is edited in place and has its own flake.lock. That is a directory input
+    # or an input on a vault's live ref, and those are planned here. Its other inputs are
+    # urls, which the template's lock holds.
+    inline = [cluster for cluster in config.nube_clusters.values() if cluster.template.inline]
+    inline += [standalone for standalone in config.standalone_nubes.values() if standalone.inline]
+    for owner in inline:
+        for given in owner.inputs.values():
+            if not given.flake:
+                continue
+            if given.path is not None:
+                directory = (qixos_config_dir / given.path).resolve()
+                flake_path, root = local_flake_path_and_root(LocalFlake(path=directory, output=""), qixos_config_dir)
+                _add(result.local.setdefault(root, []), str(PurePosixPath(flake_path)))
+            elif not isinstance(found := live_vault_flake(given.url), str):
+                vault, repo, flake_dir = found
+                _add(result.vaults.setdefault((vault, repo), []), flake_dir)
+
     for name, nube in nubes:
+        if nube.inline:
+            continue
         if nube.local_flake is not None:
             # The tree the switch ships, so the lock is made from and written into what
             # the template builds.

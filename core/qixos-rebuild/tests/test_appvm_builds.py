@@ -9,12 +9,15 @@ split-ssh serve those fetches.
 Driven through main() with nix stood in for, so what is asserted is the commands a switch
 runs and the status it exits with, which is all the admin ever learns of it.
 """
+import io
 import json
 import subprocess
+import tarfile
 import types
 
 import pytest
 
+from qixos_rebuild.config import QixosConfig
 from qixos_rebuild.errors import QixosSwitchError
 from qixos_rebuild.qrexec import protocol, qixos_switch
 from qixos_rebuild.qrexec.protocol import Flake, ProtocolJson
@@ -86,12 +89,12 @@ class Nix:
 def dirs(monkeypatch, tmp_path):
     """Point the switch at a scratch /var/qixos."""
     found = types.SimpleNamespace(
-        flake=tmp_path / "template-flake",
+        flake=tmp_path / "flake",
         appvm_flakes=tmp_path / "appvm-flakes",
         activation=tmp_path / "activation",
     )
-    monkeypatch.setattr(qixos_switch, "TEMPLATE_FLAKE_DIR", str(found.flake))
-    monkeypatch.setattr(qixos_switch, "TEMPLATE_FLAKE_PATH", str(found.flake / "flake.nix"))
+    monkeypatch.setattr(qixos_switch, "FLAKE_DIR", str(found.flake))
+    monkeypatch.setattr(qixos_switch, "FLAKE_PATH", str(found.flake / "flake.nix"))
     # raising=False so that a tree without these fails on what it does, not on their names.
     monkeypatch.setattr(qixos_switch, "APPVM_FLAKES_DIR", found.appvm_flakes, raising=False)
     monkeypatch.setattr(qixos_switch, "ACTIVATION_DIR", found.activation, raising=False)
@@ -103,7 +106,7 @@ def switch(monkeypatch, dirs):
     def run(blob, failing=lambda args: False):
         # Nix is stood in for, so the lock it would write for the template flake is too.
         def lock_template_flake(args):
-            if args[:2] == ["nix", "flake"] and str(dirs.flake) in args:
+            if is_lock(args) and str(dirs.flake) in args:
                 (dirs.flake / "flake.lock").write_text(json.dumps({"root": "root", "nodes": {
                     "root": {"inputs": {"template": "template"}},
                     "template": {"locked": {"type": "github", "owner": "example", "repo": "cluster", "rev": TEMPLATE_REV}},
@@ -228,6 +231,7 @@ def test_the_admin_carries_on_past_a_cluster_whose_appvms_failed(monkeypatch):
     shut_down = []
     template = types.SimpleNamespace(
         template=types.SimpleNamespace(
+            inline=False,
             local_flake=None,
             remote_flake=types.SimpleNamespace(url="github:example/cluster", output="t"),
         ),
@@ -250,13 +254,13 @@ def test_the_admin_carries_on_past_a_cluster_whose_appvms_failed(monkeypatch):
     assert "first" in str(raised.value)
 
 
-def test_the_shipped_repos_are_not_inside_the_template_flake():
+def test_the_shipped_repos_are_not_inside_the_generated_flake():
     """The template's flake is read as a path flake, which nix copies whole into the store.
 
     Every localFlake shipped over, .git included, would otherwise be copied along with it
     on every switch.
     """
-    assert not qixos_switch.LOCAL_REPOS_DIR.is_relative_to(qixos_switch.TEMPLATE_FLAKE_DIR)
+    assert not qixos_switch.LOCAL_REPOS_DIR.is_relative_to(qixos_switch.FLAKE_DIR)
 
 
 def test_a_template_without_the_flake_directory_still_switches(switch, dirs):
@@ -265,3 +269,239 @@ def test_a_template_without_the_flake_directory_still_switches(switch, dirs):
 
     assert status == 0
     assert (dirs.flake / "flake.nix").exists()
+
+
+def inline_cluster(*appvms, template_uses_inputs=None):
+    return ProtocolJson.model_validate({
+        "remote_appvms": {}, "local_appvms": {}, "tar_dirs": [], "update_lockfile": False,
+        "inline": {
+            "outer_dir": "outer-config-c",
+            "outer_output": "qixosConfigurations.x",
+            "inputs": {
+                "nixpkgs": {"url": "nixpkgs/nixos-unstable"},
+                "qixCore": {"url": "github:example/qixos"},
+                "community": {"dir_name": "op-0123abcd"},
+                "notes": {"url": "git+ssh://vault.qube/notes?ref=refs/heads/main", "flake": False},
+                "draft": {"url": "git+ssh://vault.qube/draft?ref=refs/qixos/live", "flake": False, "live": True},
+            },
+            "template_uses_inputs": template_uses_inputs,
+            "template": 'config.nubeClusters."c".template.nube',
+            "appvms": {name: f'config.nubeClusters."c".appVms."{name}".nube' for name in appvms},
+        },
+    })
+
+
+def is_lock(args):
+    return args[:2] == ["nix", "flake"]
+
+
+def test_an_inline_cluster_is_one_flake_with_every_nube_in_it(switch, dirs):
+    """An inline cluster has one flake and one lock, and any of its nubes can be rebuilt
+    from that flake. A flake-built cluster has a flake per AppVM instead. test_nix_behaviour
+    checks against real nix that the flake is valid and gives each nube its configuration."""
+    (dirs.appvm_flakes / "old").mkdir(parents=True)  # left by the cluster's flake-built past
+    nix, status = switch(inline_cluster("a", "work.dev"))
+
+    assert status == 0
+    flake = (dirs.flake / "flake.nix").read_text()
+    assert "template = mkNubeSystem" in flake
+    # Quoted, because a qube name may contain a dot and nix would read it as a path.
+    assert '"a" = mkNubeSystem' in flake and '"work.dev" = mkNubeSystem' in flake
+    # Each AppVM is built from that flake by its own nix run, and nothing else is locked.
+    for name in ("a", "work.dev"):
+        build = nix.calls[nix.index(builds(name))]
+        assert build[2].startswith(f'{dirs.flake}#nixosConfigurations."{name}".')
+    assert len([args for args in nix.calls if is_lock(args)]) == 1
+    assert not any(dirs.appvm_flakes.iterdir())
+
+
+def test_trees_edited_in_place_are_read_again_on_every_switch_and_nothing_else_moves(switch, dirs):
+    """The directories a switch ships and a vault's live ref have urls that never change,
+    so a plain lock would keep the old tree. They are updated by name on every switch. A
+    remote, and a vault on a branch, stay at what the template's lock says until --update."""
+    nix, _ = switch(inline_cluster())
+
+    lock = nix.calls[nix.index(is_lock)]
+    assert lock[:6] == ["nix", "flake", "update", "outer", "community", "draft"]
+    assert lock[6].startswith("--")
+    # Without --refresh, nix would answer from its cache and miss an edit to the vault.
+    assert "--refresh" in lock
+
+
+def test_a_template_with_inputs_of_its_own_switches_before_the_rest_are_fetched(switch, dirs):
+    """An input may only be fetchable through something the template's new configuration
+    provides, such as split-ssh for a private repo. So the flake declares only what the
+    template uses while the template is built. The rest are added and locked after it has
+    activated."""
+    nix, status = switch(inline_cluster("a", template_uses_inputs=["community"]))
+
+    assert status == 0
+    locks = [i for i, args in enumerate(nix.calls) if is_lock(args)]
+    assert nix.calls[locks[0]][:5] == ["nix", "flake", "update", "outer", "community"]
+    assert locks[0] < nix.index(is_rebuild) < nix.index(is_activation) < locks[1]
+    # Of the rest, only the tree edited in place is named. Locking adds the missing inputs by itself.
+    assert nix.calls[locks[1]][:4] == ["nix", "flake", "update", "draft"]
+    assert nix.calls[locks[1]][4].startswith("--")
+    # The flake left on disk declares the whole cluster, for the AppVMs and for nixos-rebuild.
+    flake = (dirs.flake / "flake.nix").read_text()
+    assert "notes = " in flake and "draft = " in flake
+    assert nix.ran(builds("a"))
+
+
+@pytest.fixture
+def declared(monkeypatch):
+    """Records what the flake declared each time it was generated. None stands for every input."""
+    seen = []
+    generate = qixos_switch.generate_inline_flake
+
+    def record(protocol, declared=None):
+        seen.append(declared)
+        return generate(protocol, declared)
+
+    monkeypatch.setattr(qixos_switch, "generate_inline_flake", record)
+    return seen
+
+
+def test_what_is_already_locked_as_written_keeps_its_pin_while_the_template_switches(switch, declared):
+    """Locking a flake drops from its lock what the flake does not declare. So the template
+    is built with every input that is already locked as written, and the rest are locked
+    after it has switched. If such an input were left out, an input on a branch would be
+    locked afresh on every switch and move. If an input stayed in after its url changed, it
+    would be fetched before the template's new configuration is up."""
+    switch(inline_cluster("a", template_uses_inputs=["community"]))
+    switch(inline_cluster("a", template_uses_inputs=["community"]))
+    moved = inline_cluster("a", template_uses_inputs=["community"])
+    moved.inline.inputs["notes"].url = "git+ssh://vault.qube/notes?ref=refs/heads/next"
+    switch(moved)
+
+    first, second, third = declared[0], declared[2], declared[4]
+    assert first == ["nixpkgs", "qixCore", "community"]
+    assert second == ["nixpkgs", "qixCore", "community", "notes", "draft"]
+    assert third == ["nixpkgs", "qixCore", "community", "draft"]
+
+
+def test_a_failed_lock_leaves_the_last_flake_that_was_locked(switch, dirs, declared):
+    """flake.nix is read back as what the lock pins, so a failed lock must not leave a
+    newer flake.nix behind. Otherwise a permanently broken input that only the AppVMs use
+    would read as pinned. It would then be fetched before the template's switch and fail
+    the template too."""
+    switch(inline_cluster("a", template_uses_inputs=["community"]))
+    broken = inline_cluster("a", template_uses_inputs=["community"])
+    broken.inline.inputs["notes"].url = "git+ssh://vault.qube/gone"
+    activated = []
+
+    def after_activation(args):
+        if is_activation(args):
+            activated.append(True)
+        return bool(activated) and is_lock(args)
+
+    _, status = switch(broken, failing=after_activation)
+    assert status == protocol.AppVmBuildError.ERROR_CODE
+    # The flake left on disk is the one the first lock step locked, without the broken input.
+    assert "vault.qube/gone" not in (dirs.flake / "flake.nix").read_text()
+
+    # The next switch still locks the broken input after the template has switched, not before.
+    switch(broken)
+    assert "notes" not in declared[-2]
+
+
+def test_update_moves_the_templates_inputs_before_the_switch_and_the_rest_after(switch):
+    blob = inline_cluster("a", template_uses_inputs=["community"])
+    blob.update_lockfile = True
+    nix, _ = switch(blob)
+
+    first, second = [args for args in nix.calls if is_lock(args)]
+    assert first[:7] == ["nix", "flake", "update", "outer", "nixpkgs", "qixCore", "community"]
+    assert second[:5] == ["nix", "flake", "update", "notes", "draft"]
+
+
+def test_inputs_that_cannot_be_locked_after_the_switch_cost_the_appvms_not_the_template(switch):
+    activated = []
+
+    def after_activation(args):
+        if is_activation(args):
+            activated.append(True)
+        return bool(activated) and is_lock(args)
+
+    nix, status = switch(inline_cluster("a", template_uses_inputs=[]), failing=after_activation)
+
+    assert nix.ran(is_rebuild) and nix.ran(is_activation)
+    assert not nix.ran(builds("a"))
+    assert status == protocol.AppVmBuildError.ERROR_CODE
+
+
+def test_only_its_own_part_of_the_outer_config_is_shipped_to_a_cluster(tmp_path, monkeypatch):
+    """A cluster written in clusters/<name>.nix is not shipped to any other cluster's
+    template, and neither is anything git would not take. Everything shipped lands in the
+    cluster's store."""
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    (tmp_path / ".gitignore").write_text("secret.nix\n")
+    outer = tmp_path / "outer"
+    for name in ("flake.nix", "flake.lock", "clusters/c.nix", "clusters/c/more.nix", "clusters/c/secret.nix", "clusters/other.nix",
+                 "notes.nix", "modules/mine.nix", "modules/secret.nix"):
+        (outer / name).parent.mkdir(parents=True, exist_ok=True)
+        (outer / name).write_text("{}\n")
+    (outer / "clusters/c/link.nix").symlink_to(tmp_path / ".gitignore")
+    sent = {}
+
+    def capture(name, blob, archives):
+        for dir_name, archive in zip(blob.tar_dirs, archives):
+            with tarfile.open(archive) as tar:
+                sent[dir_name] = sorted(n.removeprefix("./") for n in tar.getnames())
+        sent["blob"] = blob
+
+    monkeypatch.setattr(admin_switch, "switch_protocol", capture)
+    inline = {"properties": {"label": "red"}, "inline": True}
+    cluster = QixosConfig.model_validate({
+        "managementTag": "t", "baseTemplate": "b",
+        "nubeClusters": {"c": {
+            "inputs": {"nixpkgs": "n", "qixCore": "q", "mine": {"path": "./modules"},
+                       "draft": "git+ssh://vault.qube/draft?ref=refs/qixos/live",
+                       "notes": "git+ssh://vault.qube/notes?ref=refs/heads/main"},
+            "template": {**inline, "usesInputs": ["mine"]}, "appVms": {"a": inline},
+        }},
+    }).nube_clusters["c"]
+
+    admin_switch.ping_template("c", cluster, outer, False, "qixosConfigurations.x")
+
+    blob = sent["blob"]
+    assert blob.template_flake is None
+    assert sent[blob.inline.outer_dir] == ["clusters/c.nix", "clusters/c/more.nix", "flake.lock", "flake.nix"]
+    assert blob.inline.outer_output == "qixosConfigurations.x"
+    assert blob.inline.template_uses_inputs == ["mine"]
+    # A directory input is shipped alone, without the repository around it.
+    assert sent[blob.inline.inputs["mine"].dir_name] == ["mine.nix"]
+    # Only a vault's live ref counts as a tree edited in place. A branch of a vault is a remote.
+    assert {name for name, given in blob.inline.inputs.items() if given.live} == {"draft"}
+    assert protocol.version(blob) == 1
+    assert blob.inline.appvms == {"a": 'config.nubeClusters."c".appVms."a".nube'}
+
+
+def test_a_tar_padded_past_its_end_does_not_spill_into_the_next(monkeypatch, tmp_path):
+    """tarfile stops reading at a tar's end-of-archive marker, and tar may pad a whole
+    record past it. The padding has to be read too. Otherwise it is parsed as the next
+    tar's length and the switch fails as a broken protocol."""
+    def archive(name):
+        out = io.BytesIO()
+        with tarfile.open(fileobj=out, mode="w") as tar:
+            data = name.encode()
+            info = tarfile.TarInfo(f"{name}.txt")
+            info.size = len(data)
+            tar.addfile(info, io.BytesIO(data))
+        return out.getvalue()
+
+    padded = archive("first") + b"\0" * tarfile.RECORDSIZE
+    second = archive("second")
+    blob = ProtocolJson(
+        template_dirname="first", template_flake={"source": ".", "output": "x"},
+        remote_appvms={}, local_appvms={}, tar_dirs=["first", "second"], update_lockfile=False,
+    ).model_dump_json().encode()
+    stream = b"v0\n" + str(len(blob)).encode() + b"\n" + blob
+    for data in (padded, second):
+        stream += str(len(data)).encode() + b"\n" + data
+    monkeypatch.setattr(qixos_switch.sys, "stdin", types.SimpleNamespace(buffer=io.BytesIO(stream)))
+    monkeypatch.setattr(qixos_switch, "LOCAL_REPOS_DIR", tmp_path / "local-repos")
+
+    qixos_switch.read_protocol()
+
+    assert (tmp_path / "local-repos" / "second" / "second.txt").read_text() == "second"

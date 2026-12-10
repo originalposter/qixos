@@ -1,4 +1,5 @@
-from pathlib import Path
+from pathlib import Path, PurePosixPath
+from urllib.parse import unquote, urlsplit
 import re
 import subprocess
 from .errors import ConfigError, NixError
@@ -124,9 +125,16 @@ class VmConfigMixin(CamelModel):
     volumes: Volumes = Volumes()
     remote_flake: RemoteFlake | None = None
     local_flake: LocalFlake | None = None
+    # True when the nube is configured by a `nube` function in the outer config.
+    # OUTER_PROJECTION removes that function uncalled and sets this flag in its place.
+    inline: bool = False
 
     @model_validator(mode="after")
     def exactly_one_flake(self) -> "VmConfigMixin":
+        if self.inline:
+            if self.remote_flake or self.local_flake:
+                raise ConfigError("a nube with `nube` set is configured inline and takes no flakes")
+            return self
         if self.remote_flake is None and self.local_flake is None:
             raise ConfigError("exactly one of remoteFlake or localFlake must be set")
         if self.remote_flake is not None and self.local_flake is not None:
@@ -148,16 +156,92 @@ class AppVMConfig(VmConfigMixin):
 
 
 class TemplateVMConfig(VmConfigMixin):
-    pass
+    # Only for an inline cluster. These are the cluster inputs the template's own `nube`
+    # uses. The template fetches them, nixpkgs and qixCore before it switches. It fetches
+    # the cluster's other inputs after its new configuration is running. When this is
+    # unset, it fetches every input before it switches.
+    uses_inputs: list[str] | None = None
+
+
+class ClusterInput(CamelModel):
+    """One flake input of an inline cluster. It is a url, or a directory on the admin that
+    is shipped to the template. A bare string is a url."""
+    url: str | None = None
+    path: Path | None = None
+    flake: bool = True
+
+    @model_validator(mode="before")
+    @classmethod
+    def a_string_is_a_url(cls, v):
+        return {"url": v} if isinstance(v, str) else v
+
+    @model_validator(mode="after")
+    def url_or_path(self) -> "ClusterInput":
+        if (self.url is None) == (self.path is None):
+            raise ConfigError("a cluster input is a url, or a { path = ...; }, and not both")
+        return self
+
+
+# Every inline nube is built with these two, so an inline cluster must name them.
+PINS = ("nixpkgs", "qixCore")
+# The generated flake uses these names itself.
+RESERVED_INPUTS = ("self", "outer")
+
+
+# An input's name is written into the generated flake as a nix identifier.
+_INPUT_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_'-]*$")
+
+
+def check_inline_inputs(what: str, inline: bool, inputs: dict[str, ClusterInput]):
+    if not inline:
+        # These are refused, because they read like the cluster's pins and would do nothing.
+        if inputs:
+            raise ConfigError(f"{what} has `inputs` but is built from flakes, which bring their own. `inputs` are for nubes configured with `nube`")
+        return
+    odd = [name for name in inputs if not _INPUT_NAME.match(name)]
+    if odd:
+        raise ConfigError(f"{what} has inputs whose names are not nix identifiers: {', '.join(odd)}")
+    missing = [name for name in PINS if name not in inputs]
+    if missing:
+        raise ConfigError(f"{what} is configured inline, so its `inputs` must name {' and '.join(missing)}")
+    reserved = [name for name in RESERVED_INPUTS if name in inputs]
+    if reserved:
+        raise ConfigError(f"{what} cannot name an input {' or '.join(reserved)}")
 
 
 class StandaloneVMConfig(VmConfigMixin):
-    pass
+    # A standalone is a cluster of one.
+    inputs: dict[str, ClusterInput] = {}
+
+    @model_validator(mode="after")
+    def inline_names_its_pins(self) -> "StandaloneVMConfig":
+        check_inline_inputs("a standalone", self.inline, self.inputs)
+        return self
 
 
 class NubeClusterConfig(CamelModel):
     app_vms: dict[str, AppVMConfig]
     template: TemplateVMConfig
+    inputs: dict[str, ClusterInput] = {}
+
+    @model_validator(mode="after")
+    def inline_or_not_as_one(self) -> "NubeClusterConfig":
+        # Inline AppVMs take nixpkgs and qixCore from the cluster's inputs, and flake AppVMs
+        # follow their template's flake. A cluster therefore cannot mix the two.
+        if any(vm.inline != self.template.inline for vm in self.app_vms.values()):
+            raise ConfigError("a cluster's template and AppVMs are either all inline (`nube`) or all built from flakes")
+        check_inline_inputs("a cluster", self.template.inline, self.inputs)
+        # The generated flake holds every nube of the cluster, and it names the template's
+        # nixosConfiguration `template`.
+        if self.template.inline and "template" in self.app_vms:
+            raise ConfigError("an AppVM of a cluster configured inline cannot be called `template`")
+        if self.template.uses_inputs is not None:
+            if not self.template.inline:
+                raise ConfigError("a template's `usesInputs` say which of its cluster's inputs its `nube` uses, and this template is built from a flake")
+            unknown = [name for name in self.template.uses_inputs if name not in self.inputs]
+            if unknown:
+                raise ConfigError(f"a template's `usesInputs` name what its cluster's `inputs` do not have: {', '.join(unknown)}")
+        return self
 
 
 class QixosConfig(CamelModel):
@@ -167,21 +251,84 @@ class QixosConfig(CamelModel):
     base_template: str
 
 
-def eval_config(flake: str) -> QixosConfig:
-    # Split the flake string on # and put in the qixosConfigurations.{output}
-    # unless it starts with qixosConfiguration.
+# eval_config applies this to the outer config before nix serialises it. It keeps the
+# admin from evaluating a nube's configuration.
+#
+# An inline nube has a function under `nube`, and calling that function would evaluate
+# the nube. The walk removes every `nube` attribute without calling it and sets
+# `inline = true` beside it. It first removes any `inline` the config wrote itself, so the
+# flag always means that the attribute set had a `nube`.
+#
+# Everything else passes through unchanged. A cluster's `inputs` are strings, so the admin
+# fetches nothing they name.
+OUTER_PROJECTION = '''
+config:
+let
+  walk = value:
+    if builtins.isAttrs value then
+      builtins.mapAttrs (_: walk) (removeAttrs value [ "nube" "inline" ])
+      // (if value ? nube then { inline = true; } else { })
+    else if builtins.isList value then
+      map walk value
+    else
+      value;
+in
+walk config
+'''
+
+
+# A config vault snapshots its worktree under this ref each time it is fetched.
+LIVE_REF = "refs/qixos/live"
+
+
+def _query(query: str) -> dict[str, str]:
+    # The first of a repeated key, and `+` left as it is, both as nix reads a url.
+    params: dict[str, str] = {}
+    for part in query.split("&"):
+        key, _, value = part.partition("=")
+        params.setdefault(unquote(key), unquote(value))
+    return params
+
+
+def live_vault_flake(flake_url: str) -> tuple[str, str, str] | str:
+    """(vault, repo, dir) for the url of a flake in a config vault's live ref, or why it is not one."""
+    url = urlsplit(flake_url)
+    # Not .hostname, which lowercases, while qube names keep their case.
+    host = url.netloc.rpartition("@")[2].partition(":")[0]
+    if url.scheme != "git+ssh" or not host.endswith(".qube"):
+        return "not in a config vault, so its lock is kept wherever it lives"
+    query = _query(url.query)
+    if "rev" in query:
+        return "pinned to a rev"
+    ref = query.get("ref")
+    if ref != LIVE_REF:
+        return (f"builds from {ref or 'the default branch'} in its vault, and a lock "
+                f"written into the vault's worktree reaches only {LIVE_REF}")
+
+    # basename(path, ".git"), as qubes-git-client names the repo it fetches.
+    repo = PurePosixPath(url.path).name.removesuffix(".git")
+    return host.removesuffix(".qube"), repo, str(PurePosixPath(query.get("dir", ".")))
+
+
+def split_flake_argument(flake: str) -> tuple[str, str]:
+    """Split the flake argument into the outer config's url and its output. The output
+    gets `qixosConfigurations.` in front when it lacks it."""
     try:
         url, output = flake.rsplit('#', 1)
-        if not output.startswith("qixosConfigurations"):
-            output = "qixosConfigurations." + output
     except ValueError as e:
         raise NixError("flake url must contain a #") from e
+    if not output.startswith("qixosConfigurations"):
+        output = "qixosConfigurations." + output
+    return url, output
+
+
+def eval_config(flake: str) -> QixosConfig:
+    url, output = split_flake_argument(flake)
+
+    command = ["nix", "eval", f"{url}#{output}", "--refresh", "--json", "--apply", OUTER_PROJECTION]
 
     try:
-        result = subprocess.run(
-            ["nix", "eval", f"{url}#{output}", "--refresh", "--json"],
-            capture_output=True, text=True, check=True
-        )
+        result = subprocess.run(command, capture_output=True, text=True, check=True)
     except subprocess.CalledProcessError as e:
         raise NixError(f"could not evaluate flake: {e.stderr}") from e
 
