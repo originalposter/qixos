@@ -61,10 +61,11 @@ def builds(name):
 class Nix:
     """Stands in for subprocess.run, recording each command and failing those it is told to."""
 
-    def __init__(self, failing, on_call=lambda args: None):
+    def __init__(self, failing, on_call=lambda args: None, stderr=b"it broke"):
         self.calls = []
         self.failing = failing
         self.on_call = on_call
+        self.stderr = stderr
 
     def __call__(self, args, check=False, **kwargs):
         args = [str(arg) for arg in args]
@@ -73,8 +74,8 @@ class Nix:
         if not self.failing(args):
             return subprocess.CompletedProcess(args, 0, b"", b"")
         if check:
-            raise subprocess.CalledProcessError(1, args, stderr=b"it broke")
-        return subprocess.CompletedProcess(args, 1, b"", b"it broke")
+            raise subprocess.CalledProcessError(1, args, stderr=self.stderr)
+        return subprocess.CompletedProcess(args, 1, b"", self.stderr)
 
     def index(self, matches):
         found = [i for i, args in enumerate(self.calls) if matches(args)]
@@ -103,7 +104,13 @@ def dirs(monkeypatch, tmp_path):
 
 @pytest.fixture
 def switch(monkeypatch, dirs):
-    def run(blob, failing=lambda args: False):
+    # A failed switch checks memory and the disk before it says why it failed, so both are
+    # stood in for as fine unless a test says otherwise. Set here rather than in run() so a
+    # test can override them before it runs the switch.
+    monkeypatch.setattr(qixos_switch, "oom_kills", lambda: 0)
+    monkeypatch.setattr(qixos_switch, "disk_free", lambda: 1 << 40)
+
+    def run(blob, failing=lambda args: False, stderr=b"it broke"):
         # Nix is stood in for, so the lock it would write for the template flake is too.
         def lock_template_flake(args):
             if is_lock(args) and str(dirs.flake) in args:
@@ -112,7 +119,7 @@ def switch(monkeypatch, dirs):
                     "template": {"locked": {"type": "github", "owner": "example", "repo": "cluster", "rev": TEMPLATE_REV}},
                 }}))
 
-        nix = Nix(failing, lock_template_flake)
+        nix = Nix(failing, lock_template_flake, stderr)
         monkeypatch.setattr(qixos_switch, "setup_logging", lambda: None)
         monkeypatch.setattr(qixos_switch, "read_protocol", lambda: blob)
         monkeypatch.setattr(qixos_switch.subprocess, "run", nix)
@@ -198,6 +205,43 @@ def test_an_appvm_whose_flake_cannot_be_written_does_not_stop_its_siblings(switc
     assert status == protocol.AppVmBuildError.ERROR_CODE
 
 
+# A full disk or no network fails a build the way a broken config does. The switch looks
+# for each only once something has failed, and reports it only if it finds it, so a broken
+# config is reported as neither. The codes are written out because they are what crosses
+# to the admin.
+NETWORK = 19
+DISK_FULL = 20
+
+# What nix says when the updates proxy is down.
+UNREACHABLE = b"error: unable to download 'https://cache.nixos.org/nix-cache-info': Couldn't connect to server (7)"
+
+
+def test_a_build_that_could_not_reach_a_host_is_a_network_failure(switch):
+    _, status = switch(cluster(), failing=is_rebuild, stderr=UNREACHABLE)
+
+    assert status == NETWORK
+
+
+def test_an_appvm_build_that_could_not_reach_a_host_is_a_network_failure(switch):
+    _, status = switch(cluster("a"), failing=builds("a"), stderr=UNREACHABLE)
+
+    assert status == NETWORK
+
+
+def test_a_failure_on_a_nearly_full_disk_is_a_full_disk(switch, monkeypatch):
+    monkeypatch.setattr(qixos_switch, "disk_free", lambda: 10 << 20)
+
+    _, status = switch(cluster("a"), failing=builds("a"))
+
+    assert status == DISK_FULL
+
+
+def test_a_failure_with_room_on_disk_and_no_network_error_is_the_configs(switch):
+    _, status = switch(cluster(), failing=is_rebuild)
+
+    assert status == protocol.NixosRebuildError.ERROR_CODE
+
+
 def test_a_refused_activation_does_not_stop_the_builds(switch):
     """Switch inhibitors refuse a live activation that the next boot would accept."""
     nix, status = switch(cluster("a"), failing=is_activation)
@@ -215,9 +259,12 @@ def test_an_appvm_no_longer_in_the_cluster_loses_its_closure(switch, dirs):
     assert not (dirs.activation / "gone").exists()
 
 
-def test_the_admin_carries_on_past_a_cluster_whose_appvms_failed(monkeypatch):
+# A full disk (20) or no network (19) can come after the template switched, as an 18 does,
+# and the admin cannot tell which, so it carries on past them the same way.
+@pytest.mark.parametrize("status", [protocol.AppVmBuildError.ERROR_CODE, NETWORK, DISK_FULL])
+def test_the_admin_carries_on_past_a_cluster_whose_appvms_failed(monkeypatch, status):
     """The template did switch, so it is shut down like any other and the rest still run."""
-    statuses = iter([protocol.AppVmBuildError.ERROR_CODE, 0])
+    statuses = iter([status, 0])
     called = []
 
     def qrexec(args, **kwargs):

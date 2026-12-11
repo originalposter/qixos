@@ -8,7 +8,7 @@ from .config import eval_config
 from .apply import apply
 from .switch import switch_templates, _flake_argument_to_qixos_config_dir
 from .relock import relock
-from .errors import ConfigError, DuplicateVmName, NixError, NoBaseTemplateError, NoDispVmTemplateError, NoNetVmError, QixosSwitchError, QubesError, RenameError, LocalFlakeError, RelockError
+from .errors import ConfigError, DuplicateVmName, GlobalDefaultVmError, NixError, NoBaseTemplateError, NoDispVmTemplateError, NoNetVmError, QixosSwitchError, QubesError, RenameError, LocalFlakeError, RelockError, VmStillReferencedError
 from .qrexec.protocol import OomKillerError, SinceLast
 from .state import get_managed_vms, diff, validate
 
@@ -160,32 +160,11 @@ def main():
 
     try:
         args.func(args, app)
-    except NixError as e:
-        print("failed to evaluate nix expression", e, file=sys.stderr)
-    except QubesError as e:
-        print("lacking qubes permissions", e, file=sys.stderr)
-    except RenameError as e:
-        print(e, file=sys.stderr)
-    except NoBaseTemplateError as e:
-        print(e, file=sys.stderr)
-    except NoNetVmError as e:
-        print(e, file=sys.stderr)
-    except NoDispVmTemplateError as e:
-        print(e, file=sys.stderr)
-    except DuplicateVmName as e:
-        print(e, file=sys.stderr)
-    except ConfigError as e:
-        print(e, file=sys.stderr)
-    except LocalFlakeError as e:
-        print(e, file=sys.stderr)
-    except ValidationError as e:
-        # TODO: THIS SHOULD BE MADE WAY MORE READABLE
-        print(f"Invalid qixos configuration:\n{e}", file=sys.stderr)
-    except QixosSwitchError as e:
-        print(e, file=sys.stderr)
-    except OomKillerError as e:
-        print(e, file=sys.stderr)
-    except RelockError as e:
+    # TODO: a ValidationError's message SHOULD BE MADE WAY MORE READABLE
+    except (ConfigError, DuplicateVmName, GlobalDefaultVmError, LocalFlakeError, NixError,
+            NoBaseTemplateError, NoDispVmTemplateError, NoNetVmError, OomKillerError,
+            QixosSwitchError, QubesError, RelockError, RenameError, ValidationError,
+            VmStillReferencedError) as e:
         print(e, file=sys.stderr)
     else:
         return 0
