@@ -4,8 +4,8 @@
 # Gives each nube ssh host keys of its own, on its private volume.
 #
 # An AppVM's root volume is a fresh snapshot of its template's on every boot, so a host key
-# in the template's /etc/ssh is in every AppVM of the cluster, and sshd uses a key it finds
-# rather than generating one. The whole cluster then answers ssh as the same machine. The
+# in the template's /etc/ssh is in every AppVM of the family, and sshd uses a key it finds
+# rather than generating one. The whole family then answers ssh as the same machine. The
 # same snapshot is why a nube that does generate a key of its own loses it at the next
 # boot. The private volume is the only per-nube storage that survives a boot, so the keys
 # live there and /etc/ssh only points at them.

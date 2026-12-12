@@ -41,7 +41,7 @@ def cmd_switch(args, app):
 
 def cmd_relock(args, app):
     log.info("relock")
-    relock(eval_config(args.flake), _flake_argument_to_qixos_config_dir(args.flake), app.local_name)
+    relock(eval_config(args.flake), _flake_argument_to_qixos_config_dir(args.flake), app.local_name, args.input)
 
 
 def cmd_diff(args, app):
@@ -147,7 +147,12 @@ def main():
 
     p_relock = sub.add_parser(
         "relock",
-        help="Re-lock localFlakes and the flakes config vaults serve from refs/qixos/live",
+        help="Re-lock inline families' inputs, localFlakes and the flakes config vaults serve from refs/qixos/live",
+    )
+    p_relock.add_argument(
+        "--input",
+        action="append",
+        help="Update only this input of the inline families that have it. Can be given more than once"
     )
     p_relock.set_defaults(func=cmd_relock)
 

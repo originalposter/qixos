@@ -15,7 +15,7 @@ import shutil
 import os
 import re
 from string import Template
-from .protocol import ProtocolJson, Flake, VERSIONS, BreakingProtocolError, UnknownError, VersionNotSupportedError, UntarError, NixosRebuildError, MakeGitError, OomKillerError, AppVmBuildError, NetworkError, DiskFullError, SinceLast, SWITCH_LOG_PATH, SWITCH_LOG_TAG
+from .protocol import ProtocolJson, Flake, InlineInput, VERSIONS, BreakingProtocolError, UnknownError, VersionNotSupportedError, UntarError, NixosRebuildError, MakeGitError, OomKillerError, AppVmBuildError, NetworkError, DiskFullError, SinceLast, SWITCH_LOG_PATH, SWITCH_LOG_TAG
 
 # Implements the qixos.Switch protocol between the qixos-admin VM's qixos-rebuild script
 # and the template VM running this script.
@@ -36,8 +36,8 @@ from .protocol import ProtocolJson, Flake, VERSIONS, BreakingProtocolError, Unkn
 #
 # This script should untar the tar stream into a directory which local paths are relative to
 
-# The flake each switch generates. For a flake-built cluster it is the template's flake.
-# For an inline cluster it holds every nube, so `nixos-rebuild --flake /var/qixos/flake#<nube>`
+# The flake each switch generates. For a flake-built family it is the template's flake.
+# For an inline family it holds every nube, so `nixos-rebuild --flake /var/qixos/flake#<nube>`
 # builds any of them. That works in an AppVM too, because its root is a copy of its
 # template's.
 FLAKE_DIR = "/var/qixos/flake"
@@ -49,7 +49,7 @@ LOCAL_REPOS_DIR = Path("/var/qixos/local-repos")
 INPUT_TEMPLATE_FLAKE_NAME = "template"
 
 # Each AppVM gets a generated flake of its own, in APPVM_FLAKES_DIR/<name>. One flake for
-# the whole cluster would be locked as a whole, which fetches every AppVM's inputs before
+# the whole family would be locked as a whole, which fetches every AppVM's inputs before
 # the template has switched and lets one that cannot be fetched fail them all.
 APPVM_FLAKES_DIR = Path("/var/qixos/appvm-flakes")
 # ACTIVATION_DIR/<name>/nixos is the closure an AppVM switches to at boot. On the root
@@ -64,7 +64,7 @@ QUBES_HTTP_PROXY_URL = "http://127.0.0.1:8082"
 
 # Inputs that every AppVM is forced to share with its template. An AppVM's closure is
 # evaluated and built by its template and read out of the template's /nix/store, so the two
-# differing on either of these is incoherent. Different clusters may still pin different
+# differing on either of these is incoherent. Different families may still pin different
 # versions - the template flake is where that choice lives.
 # These names are a convention. Nix only warns if an AppVM names its inputs something else,
 # in which case that AppVM keeps its own pin.
@@ -276,37 +276,41 @@ def template_url(protocol: ProtocolJson) -> str:
     return protocol.template_flake.source
 
 
-INPUT_OUTER_NAME = "outer"
+INPUT_REALM_NAME = "realm"
 
 
-def inline_input_lines(inline, input_name: str) -> list[str]:
-    """Return one input of an inline cluster as lines of a flake's `inputs`."""
-    given = inline.inputs[input_name]
-    # A shipped directory is the whole input. A url is used as the outer config wrote it.
+def inline_input_lines(inputs: dict[str, InlineInput], input_name: str) -> list[str]:
+    """Return one of `inputs` as lines of a flake's `inputs`.
+
+    `inputs` are the ones the flake declares. A family's flake on the template declares
+    nixpkgs and qixCore always. The flake the admin's lock is made from can lack one of
+    them, and nix refuses a follows that names an input the flake does not have."""
+    given = inputs[input_name]
+    # A shipped directory is the whole input. A url is used as the realm config wrote it.
     url = f"git+file://{LOCAL_REPOS_DIR / given.dir_name}" if given.dir_name is not None else given.url
     lines = [f'''{input_name} = {{ url = "{url}"; flake = {"true" if given.flake else "false"}; }};''']
-    if given.flake:
-        # Flake inputs follow the cluster's nixpkgs and qixCore, so a cluster has one of each.
+    if given.flake and input_name not in INPUT_FOLLOWED_FROM_TEMPLATE:
+        # Flake inputs follow the family's nixpkgs and qixCore, so a family has one of each.
         lines += [
             f'''{input_name}.inputs.{shared}.follows = "{shared}";'''
-            for shared in INPUT_FOLLOWED_FROM_TEMPLATE if input_name not in INPUT_FOLLOWED_FROM_TEMPLATE
+            for shared in INPUT_FOLLOWED_FROM_TEMPLATE if shared in inputs
         ]
     return lines
 
 
 def generate_inline_flake(protocol: ProtocolJson, declared: list[str] | None = None):
-    """Write the flake of an inline cluster to FLAKE_DIR.
+    """Write the flake of an inline family to FLAKE_DIR.
 
     The flake has a nixosConfiguration for the template and one for each AppVM. Each is its
-    nube's function called with the cluster's inputs, so the cluster has one lock and every
+    nube's function called with the family's inputs, so the family has one lock and every
     nube is built against the same pins. When `declared` is given, the flake declares only
     those inputs. That is for a template that switches before the others are fetched.
     """
     inline = protocol.inline
-    lines = [f'''{INPUT_OUTER_NAME}.url = "git+file://{LOCAL_REPOS_DIR / inline.outer_dir}";''']
+    lines = [f'''{INPUT_REALM_NAME}.url = "git+file://{LOCAL_REPOS_DIR / inline.realm_dir}";''']
     for input_name in inline.inputs:
         if declared is None or input_name in declared:
-            lines += inline_input_lines(inline, input_name)
+            lines += inline_input_lines(inline.inputs, input_name)
     # Quoted, because a qube name may contain a dot, which nix would read as an attribute path.
     nube_exprs = {"template": inline.template, **{f'"{name}"': nube_expr for name, nube_expr in inline.appvms.items()}}
 
@@ -318,9 +322,9 @@ def generate_inline_flake(protocol: ProtocolJson, declared: list[str] | None = N
 
   outputs = inputs:
     let
-      config = inputs.${INPUT_OUTER_NAME}.${outer_attribute};
-      # What a `nube` function is called with: the cluster's inputs
-      clusterInputs = removeAttrs inputs [ "self" "${INPUT_OUTER_NAME}" ];
+      config = inputs.${INPUT_REALM_NAME}.${realm_attribute};
+      # What a `nube` function is called with: the family's inputs
+      familyInputs = removeAttrs inputs [ "self" "${INPUT_REALM_NAME}" ];
       mkNubeSystem = inputs.qixCore.lib.mkNubeSystem { inherit (inputs) nixpkgs; };
     in {
       nixosConfigurations = {
@@ -329,10 +333,10 @@ def generate_inline_flake(protocol: ProtocolJson, declared: list[str] | None = N
     };
 }''').substitute(
         inputs="\n    ".join(lines),
-        INPUT_OUTER_NAME=INPUT_OUTER_NAME,
+        INPUT_REALM_NAME=INPUT_REALM_NAME,
         # Each segment is quoted, because a config's name need not be a nix identifier.
-        outer_attribute=".".join(f'"{segment}"' for segment in inline.outer_output.split(".")),
-        configurations="\n        ".join(f"{key} = mkNubeSystem (({nube_expr}) clusterInputs);" for key, nube_expr in nube_exprs.items()),
+        realm_attribute=".".join(f'"{segment}"' for segment in inline.realm_output.split(".")),
+        configurations="\n        ".join(f"{key} = mkNubeSystem (({nube_expr}) familyInputs);" for key, nube_expr in nube_exprs.items()),
     )
     os.makedirs(FLAKE_DIR, exist_ok=True)
     with open(FLAKE_PATH, 'w') as f:
@@ -343,47 +347,68 @@ def inline_inputs_to_refresh(protocol: ProtocolJson) -> list[str]:
     """Return the inputs that name a tree edited in place. Those are the directories this
     switch shipped and any input on a config vault's live ref. Their urls never change, so
     a plain lock would keep the tree it first saw."""
-    return [INPUT_OUTER_NAME] + [
+    return [INPUT_REALM_NAME] + [
         name for name, given in protocol.inline.inputs.items() if given.dir_name is not None or given.live
     ]
 
 
 def template_own_inputs(inline) -> list[str]:
-    """Return the inputs an inline cluster's template is built with when `template.usesInputs` is set."""
+    """Return the inputs an inline family's template is built with when `template.usesInputs` is set."""
     return [name for name in inline.inputs if name in inline.template_uses_inputs or name in INPUT_FOLLOWED_FROM_TEMPLATE]
 
 
-def lock_inline_flake(protocol: ProtocolJson, declared: list[str] | None, update: bool, moving: list[str]):
-    """Write an inline cluster's flake and lock it. If the lock fails, put the previous
-    flake.nix back.
+def shipped_lock(protocol: ProtocolJson) -> Path | None:
+    """Return the family's lock as the admin shipped it, or None when the family has none."""
+    inline = protocol.inline
+    if inline.lock is None:
+        return None
+    lock = LOCAL_REPOS_DIR / inline.realm_dir / inline.lock
+    if not lock.is_file():
+        # Building without it would resolve every input afresh and say nothing.
+        raise NixosRebuildError(f"the admin has a lock for this family at {inline.lock} but did not send it. A file that git ignores is not sent")
+    return lock
+
+
+def lock_inline_flake(protocol: ProtocolJson, declared: list[str] | None, update: bool, moving: list[str], admin_lock: Path | None = None):
+    """Write an inline family's flake and lock it. With `admin_lock`, lock it starting
+    from that lock instead of the one on disk. If the lock fails, put the previous
+    flake.nix and flake.lock back.
+
+    `admin_lock` is the family's lock from the admin, which has only the family's url
+    inputs. Nix keeps those as they are and locks what this flake declares besides, which
+    tests/test_nix_behaviour.py checks. The lock written here never goes back to the admin.
 
     `inputs_before_the_switch` relies on flake.nix and flake.lock on disk always going
     together. Without the restore, an AppVM input that cannot be fetched would read as
     pinned on the next switch. It would then be fetched before the template switches, and
     the template would fail along with its AppVMs.
     """
-    try:
-        with open(FLAKE_PATH) as f:
-            previous = f.read()
-    except OSError:
-        previous = None
+    lock_path = Path(FLAKE_DIR) / "flake.lock"
+    previous = {}
+    for path in (Path(FLAKE_PATH), lock_path):
+        try:
+            previous[path] = path.read_bytes()
+        except OSError:
+            previous[path] = None
     generate_inline_flake(protocol, declared)
     try:
+        if admin_lock is not None:
+            try:
+                shutil.copyfile(admin_lock, lock_path)
+            except OSError as e:
+                raise NixosRebuildError(f"could not put the admin's lock in place: {e}")
         lock_flake(FLAKE_DIR, update, moving)
-    except NixosRebuildError:
-        if previous is None:
-            os.unlink(FLAKE_PATH)
-        else:
-            with open(FLAKE_PATH, "w") as f:
-                f.write(previous)
+    except (NixosRebuildError, OSError):
+        for path, content in previous.items():
+            if content is None:
+                path.unlink(missing_ok=True)
+            else:
+                path.write_bytes(content)
         raise
 
 
-# TODO: an inline cluster's inputs are pinned by their urls and by this template's own lock.
-# A lock per inline cluster, kept with the outer config and made where relock makes locks,
-# would also pin the inputs' own dependencies and would survive recreating the template.
-def inputs_before_the_switch(protocol: ProtocolJson) -> list[str] | None:
-    """Return the inputs an inline cluster's flake declares while its template is built.
+def inputs_before_the_switch(protocol: ProtocolJson, admin_lock: Path | None = None) -> list[str] | None:
+    """Return the inputs an inline family's flake declares while its template is built.
     None means all of them.
 
     With `template.usesInputs` set, the flake declares those inputs, nixpkgs and qixCore. It
@@ -406,17 +431,31 @@ def inputs_before_the_switch(protocol: ProtocolJson) -> list[str] | None:
     locking breaks this. An input is then either locked before the switch, or dropped and
     locked after it. The worst that follows is that a moving url moves once or that the
     switch fails.
+
+    With `admin_lock`, the switch starts from the admin's lock, and the last flake.nix says
+    nothing about that lock. The inputs it pins are declared instead, by name. An
+    input whose url changed since the relock is among them, and nix fetches that one before
+    the template switches. An input read again on every switch is never in the admin's
+    lock, and stays out here even if an old lock still has its name.
     """
     inline = protocol.inline
     if inline.template_uses_inputs is None:
         return None
+    own = template_own_inputs(inline)
+    if admin_lock is not None:
+        try:
+            lock = json.loads(admin_lock.read_text())
+            pinned = lock["nodes"][lock["root"]]["inputs"]
+        except (OSError, ValueError, KeyError, TypeError):
+            raise NixosRebuildError(f"{inline.lock} from the admin is not a flake lock. Run `qixos-rebuild relock` to make it again")
+        refreshed = inline_inputs_to_refresh(protocol)
+        return [name for name in inline.inputs if name in own or (name in pinned and name not in refreshed)]
     try:
         with open(FLAKE_PATH) as f:
             last = {line.strip() for line in f}
     except OSError:
         last = set()
-    own = template_own_inputs(inline)
-    return [name for name in inline.inputs if name in own or all(line in last for line in inline_input_lines(inline, name))]
+    return [name for name in inline.inputs if name in own or all(line in last for line in inline_input_lines(inline.inputs, name))]
 
 
 def generate_template_flake(protocol: ProtocolJson):
@@ -599,7 +638,7 @@ def activate_template():
 
 
 def forget_removed_appvms(appvm_names, flake_per_appvm: bool = True):
-    """Drop what was kept for AppVMs that have left the cluster. When the cluster has no
+    """Drop what was kept for AppVMs that have left the family. When the family has no
     flake per AppVM, drop every AppVM's own flake as well.
 
     The out-link is the only thing holding such an AppVM's closure in the store.
@@ -619,16 +658,17 @@ def build_and_switch(protocol: ProtocolJson):
         lock_flake(FLAKE_DIR, protocol.update_lockfile)
         declared = None
     else:
-        declared = inputs_before_the_switch(protocol)
+        admin_lock = shipped_lock(protocol)
+        declared = inputs_before_the_switch(protocol, admin_lock)
         moving = inline_inputs_to_refresh(protocol)
         if declared is not None:
             # Only the inputs the template is built with move now, also under --update. The
             # rest move after the switch.
-            own = [INPUT_OUTER_NAME, *template_own_inputs(protocol.inline)]
-            lock_inline_flake(protocol, declared, False, own if protocol.update_lockfile else [name for name in moving if name in own])
+            own = [INPUT_REALM_NAME, *template_own_inputs(protocol.inline)]
+            lock_inline_flake(protocol, declared, False, own if protocol.update_lockfile else [name for name in moving if name in own], admin_lock)
         else:
             # Every other input stays at what the lock already says, until --update.
-            lock_inline_flake(protocol, None, protocol.update_lockfile, moving)
+            lock_inline_flake(protocol, None, protocol.update_lockfile, moving, admin_lock)
     log(f"switching to new flake configuration at {FLAKE_DIR}/flake.nix\nThis may take a while...")
     run_build(
         # We prefer boot over switch here because sometimes we hit 'SwitchInhibitors' that disallow switching.
@@ -648,7 +688,7 @@ def build_and_switch(protocol: ProtocolJson):
     template_input = locked_template_input() if protocol.inline is None else None
 
     if declared is not None:
-        # The template's new configuration is running now, so the rest of the cluster's
+        # The template's new configuration is running now, so the rest of the family's
         # inputs can be fetched. This lock adds the missing ones and moves the ones due to move.
         try:
             own = template_own_inputs(protocol.inline)
@@ -659,7 +699,7 @@ def build_and_switch(protocol: ProtocolJson):
         except (NixosRebuildError, OSError) as e:
             log(e)
             # The template did switch, so this failure is reported as its AppVMs'.
-            raise AppVmBuildError(f"the template switched but the rest of its cluster's inputs could not be locked, so no AppVM was built: {e}")
+            raise AppVmBuildError(f"the template switched but the rest of its family's inputs could not be locked, so no AppVM was built: {e}")
 
     # One nix at a time. Each evaluates a whole NixOS system, and several at once is the
     # memory peak that building them apart is meant to avoid.
@@ -707,7 +747,7 @@ def main():
     kills_before = oom_kills()
     try:
         protocol_result = read_protocol()
-        # An inline cluster's flake is generated in build_and_switch, which locks it in two
+        # An inline family's flake is generated in build_and_switch, which locks it in two
         # steps around the template's switch.
         if protocol_result.inline is None:
             generate_template_flake(protocol_result)

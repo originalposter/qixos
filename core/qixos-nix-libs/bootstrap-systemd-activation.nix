@@ -124,7 +124,7 @@ let
       QUBE_NAME=$(${pkgs.qubes-core-qubesdb}/bin/qubesdb-read /name)
     fi
     # Looked up at runtime rather than listed here, so that this unit does not change
-    # with the cluster's membership. See NOTE Serpent I.
+    # with the family's membership. See NOTE Serpent I.
     switch="${activationDir}/$QUBE_NAME/nixos/bin/switch-to-configuration"
     if [ ! -x "$switch" ]; then
       echo "No qixos config for qube: $QUBE_NAME"

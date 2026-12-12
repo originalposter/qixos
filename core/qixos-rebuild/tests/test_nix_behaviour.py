@@ -4,6 +4,7 @@ Each test runs nix in its own store under tmp_path. It needs neither the network
 host's store, and nothing outside it can keep a deleted path alive. The flake inputs are
 local git repositories.
 """
+import io
 import json
 import shutil
 import subprocess
@@ -11,9 +12,10 @@ import tarfile
 
 import pytest
 
+from qixos_rebuild import relock as relock_module
 from qixos_rebuild import switch as admin_switch
 from qixos_rebuild.config import eval_config
-from qixos_rebuild.qrexec import qixos_switch
+from qixos_rebuild.qrexec import lock_flakes, qixos_switch
 
 
 @pytest.fixture
@@ -47,6 +49,29 @@ def repo(path, files):
 def root_inputs(lock_path):
     lock = json.loads(lock_path.read_text())
     return {name: lock["nodes"][node]["locked"] for name, node in lock["nodes"][lock["root"]]["inputs"].items()}
+
+
+def test_updating_one_input_by_name_leaves_the_others_where_they_are(nix, tmp_path):
+    """`relock --input` relies on it. Both inputs have moved on since they were locked, and
+    the disposable's own code is asked for one of them."""
+    flake = tmp_path / "flake"
+    flake.mkdir()
+    urls = {name: repo(tmp_path / name, {"f.nix": '"1"\n'}) for name in ("asked", "other")}
+    (flake / "flake.nix").write_text("{ inputs = { %s }; outputs = _: { }; }" % " ".join(
+        f'{name} = {{ url = "{url}"; flake = false; }};' for name, url in urls.items()))
+    nix("flake", "lock", str(flake))
+    before = root_inputs(flake / "flake.lock")
+
+    for name in urls:
+        (tmp_path / name / "f.nix").write_text('"2"\n')
+        repo(tmp_path / name, {})
+    answer = io.BytesIO()
+    assert lock_flakes.lock_dir(flake, ".", answer, ["asked"])
+    (flake / "flake.lock").write_bytes(answer.getvalue())
+
+    after = root_inputs(flake / "flake.lock")
+    assert after["other"] == before["other"]
+    assert after["asked"]["rev"] != before["asked"]["rev"]
 
 
 def test_nix_neither_fetches_nor_needs_a_locked_input_it_does_not_use(nix, tmp_path):
@@ -106,29 +131,63 @@ def test_nix_neither_fetches_nor_needs_a_locked_input_it_does_not_use(nix, tmp_p
     assert all(nix("path-info", path, check=False).returncode != 0 for path in unused)
 
 
-def test_an_inline_cluster_switches_to_a_flake_nix_can_build_every_nube_from(nix, tmp_path, monkeypatch):
+@pytest.fixture
+def switch_family(tmp_path, monkeypatch):
+    """Switch family `c` of a config, running the admin's half and the template's half in
+    this process with real nix. Building NixOS is stubbed out. Returns the template's
+    generated flake."""
+    def switch(config, realm_dir):
+        sent = {}
+        monkeypatch.setattr(admin_switch, "switch_protocol", lambda name, blob, archives: sent.update(
+            blob=blob, archives={d: tmp_path / f"{d}.tar" for d in blob.tar_dirs},
+            copies=[shutil.copy(a, tmp_path / f"{d}.tar") for d, a in zip(blob.tar_dirs, archives)]))
+        admin_switch.ping_template("c", config.nube_families["c"], realm_dir, False, "qixosConfigurations.x")
+
+        var = tmp_path / "var"
+        monkeypatch.setattr(qixos_switch, "LOCAL_REPOS_DIR", var / "local-repos")
+        monkeypatch.setattr(qixos_switch, "FLAKE_DIR", str(var / "flake"))
+        monkeypatch.setattr(qixos_switch, "FLAKE_PATH", str(var / "flake" / "flake.nix"))
+        monkeypatch.setattr(qixos_switch, "APPVM_FLAKES_DIR", var / "appvm-flakes")
+        monkeypatch.setattr(qixos_switch, "ACTIVATION_DIR", var / "activation")
+        monkeypatch.setattr(qixos_switch, "QUBES_HTTP_PROXY_URL", "")
+        # As read_protocol unpacks them.
+        for dir_name, archive in sent["archives"].items():
+            with tarfile.open(archive) as tar:
+                tar.extractall(var / "local-repos" / dir_name, filter="data")
+            qixos_switch.make_git(var / "local-repos" / dir_name)
+        monkeypatch.setattr(qixos_switch, "run_build", lambda args, what, env: switch.built.append(args))
+        monkeypatch.setattr(qixos_switch, "activate_template", lambda: None)
+
+        qixos_switch.build_and_switch(sent["blob"])
+        return var / "flake"
+    switch.built = []
+    return switch
+
+
+def test_an_inline_family_switches_to_a_flake_nix_can_build_every_nube_from(nix, tmp_path, switch_family):
     """Runs the admin's evaluation and both lock steps of an inline switch against real
     nix, then evaluates the template's and an AppVM's configuration from the generated
-    flake. Building NixOS is stubbed out."""
-    nixpkgs = repo(tmp_path / "nixpkgs", {"flake.nix": '{ outputs = _: { name = "the-cluster-nixpkgs"; }; }'})
+    flake."""
+    nixpkgs = repo(tmp_path / "nixpkgs", {"flake.nix": '{ outputs = _: { name = "the-family-nixpkgs"; }; }'})
     core = repo(tmp_path / "core", {"flake.nix": '''{
       outputs = _: { lib.mkNubeSystem = { nixpkgs }: nube: { inherit (nube) modules; pkgs = nixpkgs.name; }; };
     }'''})
     notes = repo(tmp_path / "notes", {"n.nix": '"from-the-notes"\n'})
     # A directory input whose own nixpkgs input cannot be fetched. It evaluates only if
-    # that input follows the cluster's nixpkgs.
+    # that input follows the family's nixpkgs.
     work = tmp_path / "work"
     (work / "community").mkdir(parents=True)
     (work / "community" / "flake.nix").write_text('''{
       inputs.nixpkgs.url = "path:/nonexistent";
       outputs = { nixpkgs, ... }: { blueprint = "blueprint-on-${nixpkgs.name}"; };
     }''')
-    (work / "outer").mkdir()
-    (work / "outer" / "flake.nix").write_text(f'''{{
+    (work / "realm").mkdir()
+    (work / "realm" / "flake.nix").write_text(f'''{{
       outputs = _: {{
         qixosConfigurations.x = {{
           managementTag = "t";
           baseTemplate = "b";
+          # Under the name families had before, which the template has to read as well.
           nubeClusters.c = {{
             inputs = {{
               nixpkgs = "{nixpkgs}";
@@ -151,36 +210,88 @@ def test_an_inline_cluster_switches_to_a_flake_nix_can_build_every_nube_from(nix
     }}''')
     repo(work, {})
 
-    config = eval_config(f"{work / 'outer'}#x")
-    sent = {}
-    monkeypatch.setattr(admin_switch, "switch_protocol", lambda name, blob, archives: sent.update(
-        blob=blob, archives={d: tmp_path / f"{d}.tar" for d in blob.tar_dirs},
-        copies=[shutil.copy(a, tmp_path / f"{d}.tar") for d, a in zip(blob.tar_dirs, archives)]))
-    admin_switch.ping_template("c", config.nube_clusters["c"], work / "outer", False, "qixosConfigurations.x")
-    blob = sent["blob"]
+    flake = switch_family(eval_config(f"{work / 'realm'}#x"), work / "realm")
 
-    var = tmp_path / "var"
-    monkeypatch.setattr(qixos_switch, "LOCAL_REPOS_DIR", var / "local-repos")
-    monkeypatch.setattr(qixos_switch, "FLAKE_DIR", str(var / "flake"))
-    monkeypatch.setattr(qixos_switch, "FLAKE_PATH", str(var / "flake" / "flake.nix"))
-    monkeypatch.setattr(qixos_switch, "APPVM_FLAKES_DIR", var / "appvm-flakes")
-    monkeypatch.setattr(qixos_switch, "ACTIVATION_DIR", var / "activation")
-    monkeypatch.setattr(qixos_switch, "QUBES_HTTP_PROXY_URL", "")
-    # As read_protocol unpacks them.
-    for dir_name, archive in sent["archives"].items():
-        with tarfile.open(archive) as tar:
-            tar.extractall(var / "local-repos" / dir_name, filter="data")
-        qixos_switch.make_git(var / "local-repos" / dir_name)
-    built = []
-    monkeypatch.setattr(qixos_switch, "run_build", lambda args, what, env: built.append(args))
-    monkeypatch.setattr(qixos_switch, "activate_template", lambda: None)
-
-    qixos_switch.build_and_switch(blob)
-
-    flake = var / "flake"
-    assert sorted(root_inputs(flake / "flake.lock")) == ["community", "nixpkgs", "notes", "outer", "qixCore"]
+    assert sorted(root_inputs(flake / "flake.lock")) == ["community", "nixpkgs", "notes", "qixCore", "realm"]
     template = json.loads(nix("eval", "--json", f"{flake}#nixosConfigurations.template").stdout)
     appvm = json.loads(nix("eval", "--json", f'{flake}#nixosConfigurations."a"').stdout)
-    assert template == {"modules": ["blueprint-on-the-cluster-nixpkgs"], "pkgs": "the-cluster-nixpkgs"}
-    assert appvm == {"modules": ["blueprint-on-the-cluster-nixpkgs", "from-the-notes"], "pkgs": "the-cluster-nixpkgs"}
-    assert [args[0] for args in built] == ["nixos-rebuild", "nix"]
+    assert template == {"modules": ["blueprint-on-the-family-nixpkgs"], "pkgs": "the-family-nixpkgs"}
+    assert appvm == {"modules": ["blueprint-on-the-family-nixpkgs", "from-the-notes"], "pkgs": "the-family-nixpkgs"}
+    assert [args[0] for args in switch_family.built] == ["nixos-rebuild", "nix"]
+
+
+@pytest.mark.parametrize("uses_inputs", ["", "usesInputs = [ ];"])
+def test_a_template_starts_from_the_admins_lock_and_fetches_nothing_it_pins(nix, tmp_path, monkeypatch, switch_family, uses_inputs):
+    """relock makes a family's lock from a flake that has only the family's url inputs.
+    The template's flake has more inputs: the realm config and a directory. The template
+    must still take each url input from the lock as it is. So an input on a branch stays
+    where relock put it, and an input no nube uses is not fetched at all.
+
+    The lock is made by the disposable's own code, run here in its place."""
+    nixpkgs = repo(tmp_path / "nixpkgs", {"flake.nix": '{ outputs = _: { name = "the-family-nixpkgs"; }; }'})
+    core = repo(tmp_path / "core", {"flake.nix": '''{
+      outputs = _: { lib.mkNubeSystem = { nixpkgs }: nube: { inherit (nube) modules; }; };
+    }'''})
+    notes = repo(tmp_path / "notes", {"n.nix": '"notes-when-relocked"\n'})
+    spare = repo(tmp_path / "spare", {"s.nix": '"spare"\n'})
+    work = tmp_path / "work"
+    (work / "community").mkdir(parents=True)
+    (work / "community" / "b.nix").write_text('"blueprint"\n')
+    (work / "realm").mkdir()
+    (work / "realm" / "flake.nix").write_text(f'''{{
+      outputs = _: {{
+        qixosConfigurations.x = {{
+          managementTag = "t";
+          baseTemplate = "b";
+          nubeFamilies.c = {{
+            inputs = {{
+              nixpkgs = "{nixpkgs}";
+              qixCore = "{core}";
+              community = {{ path = "../community"; flake = false; }};
+              notes = {{ url = "{notes}"; flake = false; }};
+              spare = {{ url = "{spare}"; flake = false; }};
+            }};
+            template = {{
+              properties.label = "black";
+              {uses_inputs}
+              nube = i: {{ modules = [ ]; }};
+            }};
+            appVms.a = {{
+              properties.label = "red";
+              nube = i: {{ modules = [ (import "${{i.community}}/b.nix") (import "${{i.notes}}/n.nix") ]; }};
+            }};
+          }};
+        }};
+      }};
+    }}''')
+    repo(work, {})
+    config = eval_config(f"{work / 'realm'}#x")
+
+    def in_place_of_the_disposable(tar, flake_dir, worktree, log, inputs=None):
+        root = tmp_path / "disposable"
+        with tarfile.open(tar) as archive:
+            archive.extractall(root, filter="data")
+        answer = io.BytesIO()
+        assert lock_flakes.lock_dir(root, flake_dir, answer, inputs)
+        return lock_flakes.write_flake_lock(worktree, flake_dir, answer.getvalue(), lock_flakes.flake_state_in_tar(tar, flake_dir))
+    monkeypatch.setattr(relock_module, "lock_in_disposable", in_place_of_the_disposable)
+    relock_module.relock(config, work / "realm", "admin")
+    pinned = root_inputs(work / "realm/families/c.lock")
+    assert sorted(pinned) == ["nixpkgs", "notes", "qixCore", "spare"]
+
+    # notes moves on after the relock, and spare goes away, from disk and from the store.
+    (tmp_path / "notes" / "n.nix").write_text('"notes-moved-on"\n')
+    repo(tmp_path / "notes", {})
+    archived = json.loads(nix("flake", "archive", "--json", str(tmp_path / "disposable")).stdout)
+    spare_in_store = archived["inputs"]["spare"]["path"]
+    nix("store", "delete", spare_in_store)
+    shutil.move(tmp_path / "spare", tmp_path / "spare-gone")
+
+    flake = switch_family(config, work / "realm")
+
+    locked = root_inputs(flake / "flake.lock")
+    assert sorted(locked) == ["community", "nixpkgs", "notes", "qixCore", "realm", "spare"]
+    assert {name: locked[name] for name in pinned} == pinned
+    appvm = json.loads(nix("eval", "--json", f'{flake}#nixosConfigurations."a"').stdout)
+    assert appvm == {"modules": ["blueprint", "notes-when-relocked"]}
+    assert nix("path-info", spare_in_store, check=False).returncode != 0

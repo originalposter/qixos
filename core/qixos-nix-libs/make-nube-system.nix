@@ -4,7 +4,7 @@
 # configuration. The generated flakes in a template call it: once for the template itself,
 # and once in each AppVM's own flake.
 #
-# A cluster is made up of 1 template and a set of appvms that are based on that template.
+# A family is made up of 1 template and a set of appvms that are based on that template.
 # Each appVM defines its own complete configuration; what it shares with the template is the
 # /nix/store, not the configuration itself. The template builds every dependent appVM's
 # configuration into that shared store, which is what lets an appVM boot the template's root
@@ -17,7 +17,7 @@
 # configuration. This does *not* mean that they can see each others home directories or live updates.
 # nor does it mean that they have any way of changing the root system of another AppVM.
 # It does mean that you should never put secret information inside the /nix/store. This is already very basic standard
-# practice in the nix eco-system. They usually say "/nix/store is world-readable" and you should treat it like such (at least nube cluster readable)
+# practice in the nix eco-system. They usually say "/nix/store is world-readable" and you should treat it like such (at least nube family readable)
 #
 # A template and its AppVMs get the same treatment here:
 # 1. The core qix related modules.

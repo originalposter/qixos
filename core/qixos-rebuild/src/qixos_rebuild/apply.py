@@ -7,7 +7,7 @@ from qubesadmin.exc import QubesException, QubesVMInUseError, QubesVMNotStartedE
 from . import state
 from .errors import QubesError
 from .state import ReconcileDiff, mark_delete_on_removal, get_managed_vms, validate
-from .config import QUBES_DEFAULT, QUBES_NONE, QixosConfig, NubeClusterConfig, AppVMConfig, StandaloneVMConfig, VmProperties
+from .config import QUBES_DEFAULT, QUBES_NONE, QixosConfig, NubeFamilyConfig, AppVMConfig, StandaloneVMConfig, VmProperties
 
 
 # Internal function for setting the netvm property.
@@ -91,7 +91,7 @@ def rename_vm(
 def create_template_vm(
     app: QubesBase,
     tmpl_name: str,
-    nube_cluster: NubeClusterConfig,
+    nube_family: NubeFamilyConfig,
     base_template: str,
 ):
     print(f"Creating template '{tmpl_name}' based on '{base_template}'")
@@ -108,9 +108,9 @@ def create_template_vm(
         ignore_errors=True,
     )
     # TODO: Set properties
-    vm.label = app.get_label(nube_cluster.template.properties.label)
-    _set_netvm(app, _netvm_at_creation(nube_cluster.template.properties.netvm), vm)
-    mark_delete_on_removal(tmpl_name, nube_cluster.template.delete_on_removal)
+    vm.label = app.get_label(nube_family.template.properties.label)
+    _set_netvm(app, _netvm_at_creation(nube_family.template.properties.netvm), vm)
+    mark_delete_on_removal(tmpl_name, nube_family.template.delete_on_removal)
 
 
 def create_vm(
@@ -279,5 +279,5 @@ def apply(app: QubesBase, config: QixosConfig, base_template: str, qixos_config_
     # else arrives here, a named netvm included.
     managed = get_managed_vms(app, config.management_tag)
     reconcile_vms(app, state.calculate_reconcile_diffs(
-        app, managed, config.nube_clusters, config.standalone_nubes,
+        app, managed, config.nube_families, config.standalone_nubes,
     ))

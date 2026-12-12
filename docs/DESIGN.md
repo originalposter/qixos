@@ -186,6 +186,8 @@ The policy also allows limited access to `sys-net` so that qixos nubes can acces
 Updating a nube happens in 2 steps.
 1. The relevant `flake.lock` file is updated for that nube's configuration. Note that to update the nube's `nixpkgs` version you must update the `flake.lock` of the TemplateVM's config.
    `qixos-rebuild relock` does this for the flakes qixos can write to: a `localFlake`, and a config vault's `refs/qixos/live`. Each flake is locked in a disposable that holds nothing and is destroyed after that one relock. Neither the admin nor the vault runs nix on an inner config, because `nix flake update` fetches and parses every input a flake names, and a bug in any parser or fetcher would then run code in the admin or vault.
+   A template family whose nubes are written directly in the outer config has no flake of its own to lock. For those `qixos-rebuild relock` writes one lock file per family, `families/<template name>.lock`, next to the outer config. The lock is made in a disposable in the same way, from a flake that only holds the family's url inputs. `qixos.Switch` sends the lock to the template and the template starts its own lock from it.
+   The utility of this is that the pins live together with the outer config instead of only inside the template. A template that is deleted and created again then gets the same versions.
 2. `qixos-rebuild` is called with the `--update` flag. This pulls the newest version of the config.
 
 ## Design decision 11

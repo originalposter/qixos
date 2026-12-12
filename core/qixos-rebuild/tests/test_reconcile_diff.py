@@ -13,7 +13,7 @@ from qixos_rebuild.config import (
     QUBES_NONE,
     AppVMConfig,
     StandaloneVMConfig,
-    NubeClusterConfig,
+    NubeFamilyConfig,
     TemplateVMConfig,
     VmProperties,
 )
@@ -58,12 +58,12 @@ def no_removal_list(monkeypatch):
 
 
 def reconcile(managed, app_vms, standalones=None):
-    cluster = NubeClusterConfig(
+    family = NubeFamilyConfig(
         appVms=app_vms,
         template=nube_config(TemplateVMConfig),
     )
     return state.calculate_reconcile_diffs(
-        SimpleNamespace(default_netvm="sys-net"), managed, {"tmpl": cluster},
+        SimpleNamespace(default_netvm="sys-net"), managed, {"tmpl": family},
         standalones or {},
     )
 
@@ -112,7 +112,7 @@ def test_memory_reaches_the_diff():
     """The property `memory_matches_expected.py` asserts on.
 
     It was absent from VmProperties, so pydantic dropped it from the parsed config and an
-    outer config declaring it was silently ignored.
+    realm config declaring it was silently ignored.
     """
     diff = reconcile({"nube": vm(memory=400)}, {"nube": nube_config(memory=600)})
 
@@ -226,7 +226,7 @@ def test_netvm_none_on_a_qube_that_already_has_no_network_is_a_no_op():
 
 
 def test_a_standalone_gets_its_properties_too():
-    """Standalones go through the same walk as cluster VMs."""
+    """Standalones go through the same walk as family VMs."""
     diff = reconcile(
         {"alone": vm(vcpus=2)}, {},
         standalones={"alone": nube_config(StandaloneVMConfig, vcpus=4)},
@@ -279,11 +279,11 @@ def test_a_volume_above_the_config_is_not_shrunk():
 
 
 def test_a_template_grows_its_root():
-    """The only way a cluster's AppVMs get a bigger root, since theirs is a snapshot."""
+    """The only way a family's AppVMs get a bigger root, since theirs is a snapshot."""
     diff = state.calculate_reconcile_diffs(
         SimpleNamespace(default_netvm="sys-net"),
         {"tmpl": vm(klass="TemplateVM", root=GIB)},
-        {"tmpl": NubeClusterConfig(
+        {"tmpl": NubeFamilyConfig(
             appVms={},
             template=nube_config(TemplateVMConfig, volumes={"root": "20 GiB"}),
         )},

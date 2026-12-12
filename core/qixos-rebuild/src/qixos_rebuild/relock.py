@@ -5,6 +5,10 @@ refs/qixos/live, which is the vault's worktree as it is. Every other nube is lis
 the reason and left alone. Only each flake's own flake.lock moves: a flake it reaches by a
 relative path input keeps its pins.
 
+An inline family has no flake.nix on the admin. Its lock is kept in families/ next to the
+realm config's flake.nix, as families/<name>.lock, and pins the family's url inputs only. Nothing comes back from the
+template.
+
 The admin never fetches or evaluates an inner config. A localFlake's tree it sends to
 disposables itself (lock_flakes.py) and writes the locks into its checkout. A vault it
 asks over qixos.RelockConfigVault to do the same with the dirs of one repo, and hears
@@ -12,15 +16,19 @@ only its exit status, the rule qixos.Switch follows.
 """
 import logging
 import os
+import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path, PurePosixPath
 from typing import NamedTuple
 
 from .config import LocalFlake, QixosConfig, VmConfigMixin, live_vault_flake
 from .errors import LocalFlakeError, RelockError
-from .qrexec.lock_flakes import PROTOCOL_VERSION, VERSION_TOO_NEW, RelockRequest, relock_tree
-from .switch import local_flake_path_and_root, tar
+from .qrexec.lock_flakes import VERSION_TOO_NEW, RelockRequest, lock_in_disposable, relock_tree
+from .qrexec.protocol import InlineInput
+from .qrexec.qixos_switch import inline_input_lines
+from .switch import FAMILY_LOCK, local_flake_path_and_root, tar
 
 __all__ = ["RelockError", "plan", "relock"]
 
@@ -43,12 +51,50 @@ type Jobs = dict[tuple[VaultName, RepoName], list[FlakeDir]]
 type LocalJobs = dict[Path, list[FlakeDir]]
 # The nubes left alone, each with why.
 type Skipped = list[tuple[NubeName, Reason]]
+# Per inline family or standalone, the inputs its lock on the admin pins.
+type FamilyLocks = dict[NubeName, dict[str, InlineInput]]
 
 
 class Plan(NamedTuple):
     vaults: Jobs
     local: LocalJobs
     skipped: Skipped
+    families: FamilyLocks
+
+
+def family_lock_flake(inputs: dict[str, InlineInput]) -> str:
+    """Return the flake an inline family's lock on the admin is made from. It declares
+    `inputs` the way the family's flake on the template does, so the template takes each
+    of them from the lock without fetching."""
+    lines = [line for name in inputs for line in inline_input_lines(inputs, name)]
+    return "{\n  inputs = {\n    " + "\n    ".join(lines) + "\n  };\n  outputs = _: { };\n}\n"
+
+
+def _relock_family(name: NubeName, inputs: dict[str, InlineInput], update: list[str] | None, qixos_config_dir: Path) -> Reason | None:
+    """Lock an inline family's url inputs in a disposable and write the lock beside the
+    realm config. With `update`, only those inputs move. Returns None, or why no lock was
+    written."""
+    lock = qixos_config_dir / FAMILY_LOCK.format(name=name)
+    with tempfile.TemporaryDirectory() as tree:
+        root = Path(tree)
+        (root / "flake.nix").write_text(family_lock_flake(inputs))
+        # Only when single inputs move. The lock as it is holds the pins of the others.
+        if update and lock.is_file():
+            shutil.copyfile(lock, root / "flake.lock")
+        archive = tar(root)
+        try:
+            reason = lock_in_disposable(archive, ".", root, sys.stderr.buffer, update)
+        finally:
+            os.unlink(archive)
+        if reason is not None:
+            return reason
+        # A family written in flake.nix itself has no families/ yet.
+        lock.parent.mkdir(parents=True, exist_ok=True)
+        # Renamed into place, so a switch never ships half a lock.
+        new = lock.with_name(f".{lock.name}.new")
+        shutil.copyfile(root / "flake.lock", new)
+        os.replace(new, lock)
+    return None
 
 
 def _vault_flake(nube: VmConfigMixin) -> tuple[VaultName, RepoName, FlakeDir] | Reason:
@@ -65,23 +111,32 @@ def _add(dirs: list[FlakeDir], flake_dir: FlakeDir):
 def plan(config: QixosConfig, qixos_config_dir: Path) -> Plan:
     """The dirs to re-lock, per vault repo and per local tree, and the nubes left alone.
 
-    qixos_config_dir is the outer config's directory, which relative localFlake paths
+    qixos_config_dir is the realm config's directory, which relative localFlake paths
     resolve against, as they do for the switch.
     """
     nubes = [
         nube
-        for name, cluster in config.nube_clusters.items()
-        for nube in [(name, cluster.template), *cluster.app_vms.items()]
+        for name, family in config.nube_families.items()
+        for nube in [(name, family.template), *family.app_vms.items()]
     ] + list(config.standalone_nubes.items())
 
-    result = Plan({}, {}, [])
-    # An inline cluster has no flake of its own to re-lock. One of its inputs can still be
+    result = Plan({}, {}, [], {})
+    # An inline family has no flake of its own to re-lock. One of its inputs can still be
     # a flake that is edited in place and has its own flake.lock. That is a directory input
     # or an input on a vault's live ref, and those are planned here. Its other inputs are
-    # urls, which the template's lock holds.
-    inline = [cluster for cluster in config.nube_clusters.values() if cluster.template.inline]
-    inline += [standalone for standalone in config.standalone_nubes.values() if standalone.inline]
-    for owner in inline:
+    # urls, which the family's own lock holds.
+    inline = [(name, family) for name, family in config.nube_families.items() if family.template.inline]
+    inline += [(name, standalone) for name, standalone in config.standalone_nubes.items() if standalone.inline]
+    for owner_name, owner in inline:
+        # The disposable that makes the lock has neither the admin's directories nor a
+        # vault's worktree, and the template reads both again on every switch anyway.
+        pinned = {
+            input_name: InlineInput(url=given.url, flake=given.flake)
+            for input_name, given in owner.inputs.items()
+            if given.url is not None and isinstance(live_vault_flake(given.url), str)
+        }
+        if pinned:
+            result.families[owner_name] = pinned
         for given in owner.inputs.values():
             if not given.flake:
                 continue
@@ -111,15 +166,36 @@ def plan(config: QixosConfig, qixos_config_dir: Path) -> Plan:
     return result
 
 
-def relock(config: QixosConfig, qixos_config_dir: Path, admin: str):
-    jobs, local_jobs, skipped = plan(config, qixos_config_dir)
+def relock(config: QixosConfig, qixos_config_dir: Path, admin: str, inputs: list[str] | None = None):
+    jobs, local_jobs, skipped, families = plan(config, qixos_config_dir)
+    if inputs:
+        # The names are inputs of inline families, so only the locks of the families that
+        # have them move. A flake's own lock has other inputs under whatever names it chose.
+        jobs, local_jobs, skipped = {}, {}, []
+        unknown = [name for name in inputs if not any(name in pinned for pinned in families.values())]
+        if unknown:
+            raise RelockError(f"no inline family's lock pins an input called {' or '.join(unknown)}. "
+                              "--input takes a url input of a family configured inline, by the name its `inputs` give it")
+        families = {name: pinned for name, pinned in families.items() if any(i in pinned for i in inputs)}
     # Built before any lock is changed, since building one is what validates its dirs
     # (RelockRequest refuses one outside the tree), so a bad dir changes nothing. The
-    # local ones are never sent, only built for that, so they need no version.
-    requests = {key: RelockRequest(version=PROTOCOL_VERSION, dirs=dirs) for key, dirs in jobs.items()}
-    local_requests = {root: RelockRequest(dirs=dirs) for root, dirs in local_jobs.items()}
+    # local ones are never sent, only built for that.
+    requests = {vault_and_repo: RelockRequest(dirs=flake_dirs) for vault_and_repo, flake_dirs in jobs.items()}
+    local_requests = {root: RelockRequest(dirs=flake_dirs) for root, flake_dirs in local_jobs.items()}
+
+    if families and not (qixos_config_dir / "flake.nix").is_file():
+        raise RelockError(f"an inline family's lock is kept in families/ next to the realm config's flake.nix, so the realm config has to be a directory on this admin, and {qixos_config_dir} has no flake.nix")
 
     relocked, failed = [], []
+    for name, pinned in families.items():
+        lock = FAMILY_LOCK.format(name=name)
+        log.info("re-locking %s in a disposable", lock)
+        reason = _relock_family(name, pinned, [i for i in inputs if i in pinned] if inputs else None, qixos_config_dir)
+        if reason is None:
+            relocked.append(lock)
+        else:
+            failed.append(f"{lock}: {reason}")
+
     for root, request in local_requests.items():
         log.info("re-locking %s, a disposable per flake", root)
         # Reported and passed over like a failed vault, since other trees may already be
@@ -167,7 +243,7 @@ def relock(config: QixosConfig, qixos_config_dir: Path, admin: str):
                           f"see which: {read_log}")
         elif result.returncode == VERSION_TOO_NEW:
             failed.append(f"{repo} in [{vault}]: the vault speaks an older relock protocol "
-                          f"than {PROTOCOL_VERSION}")
+                          "than this admin")
         elif result.returncode != 0:
             failed.append(f"{repo} in [{vault}] exited {result.returncode}. Its log: {read_log}")
         else:

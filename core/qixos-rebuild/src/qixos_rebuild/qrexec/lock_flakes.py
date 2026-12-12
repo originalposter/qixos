@@ -50,11 +50,14 @@ from pathlib import Path, PurePosixPath
 from typing import Annotated, BinaryIO
 from urllib.parse import quote
 
-from pydantic import AfterValidator, BaseModel
+from pydantic import AfterValidator, BaseModel, StringConstraints
 
 SERVICE = "qixos.LockFlakes"
 
-PROTOCOL_VERSION = 0
+# The newest request this side understands. A caller sends the lowest version that carries
+# what it asks for, so a lock nube on an older core still serves every request it can.
+# Version 1 added LockRequest.inputs.
+PROTOCOL_VERSION = 1
 VERSION_TOO_NEW = 3
 
 # Far above any real lock, and refused before it is read into memory.
@@ -88,6 +91,10 @@ class LockRequest(BaseModel):
     """What a caller asks one disposable for."""
     version: int = 0
     dir: Dir
+    # The inputs to update, by name. Every other input keeps its pin. None updates them
+    # all. They become arguments of nix in the disposable, and a vault sends requests too,
+    # so each has to be a name and can never be an option.
+    inputs: list[Annotated[str, StringConstraints(pattern=r"^[A-Za-z_][A-Za-z0-9_'-]*$")]] | None = None
 
 
 class RelockRequest(BaseModel):
@@ -119,15 +126,16 @@ def _wait_for_own_switch():
         time.sleep(1)
 
 
-def lock_dir(root: Path, flake_dir: str, out: BinaryIO) -> bool:
-    """Re-lock flake_dir of the tree at root, writing the lock to out. True if it did."""
+def lock_dir(root: Path, flake_dir: str, out: BinaryIO, inputs: list[str] | None = None) -> bool:
+    """Re-lock flake_dir of the tree at root, writing the lock to out. True if it did.
+    With `inputs`, only those are updated."""
     print(f"re-locking {flake_dir}", file=sys.stderr, flush=True)
     # path:, so the tree needs no .git. stdout to fd 2, since this process's stdout is the
     # protocol. --refresh because the disposable's home, ~/.cache/nix with it, is a copy of
     # the lock nube's, and nix would take a fetch cached there over upstream.
     result = subprocess.run(
         ["nix", "--extra-experimental-features", "nix-command flakes",
-         "flake", "update", "--refresh",
+         "flake", "update", *(inputs or []), "--refresh",
          "--flake", f"path:{root}?dir={quote(flake_dir)}"],
         stdout=2,
     )
@@ -159,7 +167,7 @@ def serve():
         with tarfile.open(fileobj=sys.stdin.buffer, mode="r|") as tar:
             tar.extractall(root, filter=keep_safe)
         _wait_for_own_switch()
-        ok = lock_dir(Path(root), request.dir, sys.stdout.buffer)
+        ok = lock_dir(Path(root), request.dir, sys.stdout.buffer, request.inputs)
     sys.exit(0 if ok else 1)
 
 
@@ -293,11 +301,12 @@ def copy_capped(src: BinaryIO, dst: BinaryIO, cap: int):
                 dst.write(b"\n[the rest of this disposable's output was dropped]\n")
 
 
-def lock_in_disposable(tar: Path, flake_dir: str, worktree: Path, log: BinaryIO) -> str | None:
+def lock_in_disposable(tar: Path, flake_dir: str, worktree: Path, log: BinaryIO, inputs: list[str] | None = None) -> str | None:
     """Re-lock flake_dir of the tree in tar in a disposable, writing the lock in worktree.
 
     None if it was written, else why not. Which disposable is dom0's choice: the call asks
-    for `@dispvm` and the policy line redirects it to the lock nube.
+    for `@dispvm` and the policy line redirects it to the lock nube. With `inputs`, only
+    those inputs are updated.
     """
     before = flake_state_in_tar(tar, flake_dir)
     # Escapes filtered, so the log is text for whoever reads it.
@@ -309,8 +318,10 @@ def lock_in_disposable(tar: Path, flake_dir: str, worktree: Path, log: BinaryIO)
 
     def send():
         try:
-            request = LockRequest(version=PROTOCOL_VERSION, dir=flake_dir)
-            proc.stdin.write(request.model_dump_json().encode() + b"\n")
+            # Version 1 only when inputs are named. A disposable that knows only version 0
+            # would drop the names and update every input, so it has to refuse this one.
+            request = LockRequest(version=1 if inputs else 0, dir=flake_dir, inputs=inputs or None)
+            proc.stdin.write(request.model_dump_json(exclude_none=True).encode() + b"\n")
             with open(tar, "rb") as f:
                 while chunk := f.read(65536):
                     proc.stdin.write(chunk)
@@ -346,7 +357,8 @@ def lock_in_disposable(tar: Path, flake_dir: str, worktree: Path, log: BinaryIO)
     # The status first: a disposable that failed sends nothing, which is no lock either,
     # and the status is the reason.
     if status == VERSION_TOO_NEW:
-        return f"the disposable speaks an older protocol than {PROTOCOL_VERSION}"
+        return ("the lock nube runs a core from before `relock --input`, so it cannot update "
+                "single inputs. Update the lock nube, or relock without --input")
     if status != 0:
         return f"the disposable could not lock it, exit status {status}"
     # read_flake_lock gives the lock as bytes, or as a str the reason there is none.

@@ -74,7 +74,7 @@ class GlobalDefaultVmError(Exception):
         )
 
 
-# TODO: Should specify which cluster this pertains to
+# TODO: Should specify which family this pertains to
 class LocalFlakeError(Exception):
     def __init__(self, error_msg: str) -> None:
         super().__init__(error_msg)
