@@ -13,7 +13,7 @@ from qixos_rebuild.config import (
     QUBES_NONE,
     AppVMConfig,
     StandaloneVMConfig,
-    NubeClusterConfig,
+    NubeFamilyConfig,
     QixosConfig,
     TemplateVMConfig,
     VmProperties,
@@ -30,7 +30,7 @@ def nube_config(cls=AppVMConfig, **properties):
 
 def config(standalones=None, **app_vms):
     return QixosConfig(
-        nubeClusters={"tmpl": NubeClusterConfig(
+        nubeFamilies={"tmpl": NubeFamilyConfig(
             appVms=app_vms, template=nube_config(TemplateVMConfig),
         )},
         standaloneNubes=standalones or {},
@@ -113,14 +113,14 @@ def test_a_standalone_is_validated_too():
         validate(app(), config(standalones={"alone": standalone(defaultDispvm="nowhere")}))
 
 
-def test_a_standalone_cannot_reuse_a_cluster_name():
+def test_a_standalone_cannot_reuse_a_family_name():
     from qixos_rebuild.errors import DuplicateVmName
 
     with pytest.raises(DuplicateVmName):
         validate(app(), config(nube=nube_config(), standalones={"nube": standalone()}))
 
 
-def test_a_standalone_can_be_referenced_by_a_cluster_vm():
+def test_a_standalone_can_be_referenced_by_a_family_vm():
     """The other half: it is now in the map references resolve against."""
     validate(app(), config(
         user=nube_config(netvm="router"),

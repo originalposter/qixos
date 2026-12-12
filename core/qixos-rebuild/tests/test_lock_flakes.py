@@ -61,7 +61,7 @@ class FakeDisposable:
         self.args = None
 
     def __call__(self, args, **kwargs):
-        self.args = args
+        self.args, self.kwargs = args, kwargs
         return self
 
     def wait(self, timeout=None):
@@ -94,6 +94,17 @@ def test_the_lock_lands_in_the_dir_it_was_asked_for(tree, tar, disposable):
     assert "--filter-escape-chars-stderr" in fake.args
     assert json.loads(fake.stdin.kept.split(b"\n", 1)[0]) == {"version": 0, "dir": "b/c"}
     assert b"nix says hello" in log.getvalue()
+
+
+def test_what_a_disposable_prints_is_not_read_when_no_log_is_given(tree, tar, disposable):
+    # The admin's default. The disposable fetched from the network, and what it prints
+    # cannot be checked the way its lock can.
+    fake = disposable(LOCK)
+
+    assert lock_in_disposable(tar, "b/c", tree, None) is None
+
+    assert fake.kwargs["stderr"] == subprocess.DEVNULL
+    assert (tree / "b/c/flake.lock").read_bytes() == LOCK
 
 
 def test_a_dir_changed_since_the_tar_keeps_its_change(tree, tar, disposable):
@@ -195,9 +206,23 @@ def test_the_disposable_relocks_the_dir_and_sends_what_it_wrote(tmp_path, monkey
     assert commands[0][-2:] == ["--flake", f"path:{tmp_path}?dir=good"]
 
 
+def test_inputs_to_update_are_sent_as_version_1_and_named_to_nix(tree, tar, disposable, monkeypatch):
+    """A request that names inputs is sent as version 1. A disposable that only knows
+    version 0 would drop the names and move every input, so it has to refuse instead."""
+    fake = disposable(LOCK)
+
+    assert lock_in_disposable(tar, "a", tree, io.BytesIO(), ["nixpkgs"]) is None
+    assert json.loads(fake.stdin.kept.split(b"\n", 1)[0]) == {"version": 1, "dir": "a", "inputs": ["nixpkgs"]}
+
+    commands = []
+    monkeypatch.setattr(subprocess, "run", lambda args, **kwargs: commands.append(args) or subprocess.CompletedProcess(args, 1))
+    lock_dir(tree, "a", io.BytesIO(), ["nixpkgs"])
+    assert commands[0][commands[0].index("update") + 1] == "nixpkgs"
+
+
 @pytest.mark.parametrize("entry, request_bytes, argv", [
-    (lock_flakes.serve, b'{"version": 1, "dir": "a"}\n', ["qixos-lock-flakes"]),
-    (lock_flakes.relock_tree_main, b'{"version": 1, "dirs": ["a"]}', ["qixos-relock-tree", "t.tar", "tree"]),
+    (lock_flakes.serve, b'{"version": 2, "dir": "a"}\n', ["qixos-lock-flakes"]),
+    (lock_flakes.relock_tree_main, b'{"version": 2, "dirs": ["a"]}', ["qixos-relock-tree", "t.tar", "tree"]),
 ])
 def test_a_request_newer_than_this_side_is_refused_before_anything_runs(monkeypatch, entry, request_bytes, argv):
     # A request from a newer caller is refused with a status of its own, which that caller
@@ -212,3 +237,10 @@ def test_a_request_newer_than_this_side_is_refused_before_anything_runs(monkeypa
         entry()
 
     assert exited.value.code == lock_flakes.VERSION_TOO_NEW
+
+
+@pytest.mark.parametrize("bad", ["--option", "-x", "a b", "", "a\nb"])
+def test_an_input_to_update_is_a_name_and_never_an_option(bad):
+    # A vault calls qixos.LockFlakes too, and what it sends becomes arguments of nix.
+    with pytest.raises(ValidationError):
+        LockRequest(dir="a", inputs=[bad])

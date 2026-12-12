@@ -98,7 +98,7 @@ class Volumes(CamelModel):
     anyway.
     """
     # An AppVM's root is a snapshot of its template's, which qubes will not resize, so
-    # AppVMConfig refuses this below and a cluster's root size is the template's.
+    # AppVMConfig refuses this below and a family's root size is the template's.
     root: int | None = None
     private: int | None = None
 
@@ -125,8 +125,8 @@ class VmConfigMixin(CamelModel):
     volumes: Volumes = Volumes()
     remote_flake: RemoteFlake | None = None
     local_flake: LocalFlake | None = None
-    # True when the nube is configured by a `nube` function in the outer config.
-    # OUTER_PROJECTION removes that function uncalled and sets this flag in its place.
+    # True when the nube is configured by a `nube` function in the realm config.
+    # REALM_PROJECTION removes that function uncalled and sets this flag in its place.
     inline: bool = False
 
     @model_validator(mode="after")
@@ -150,21 +150,21 @@ class AppVMConfig(VmConfigMixin):
         if self.volumes.root is not None:
             raise ConfigError(
                 "an AppVM's root volume is a snapshot of its template's and cannot be "
-                "resized. Put the root size on the cluster's template instead."
+                "resized. Put the root size on the family's template instead."
             )
         return self
 
 
 class TemplateVMConfig(VmConfigMixin):
-    # Only for an inline cluster. These are the cluster inputs the template's own `nube`
+    # Only for an inline family. These are the family inputs the template's own `nube`
     # uses. The template fetches them, nixpkgs and qixCore before it switches. It fetches
-    # the cluster's other inputs after its new configuration is running. When this is
+    # the family's other inputs after its new configuration is running. When this is
     # unset, it fetches every input before it switches.
     uses_inputs: list[str] | None = None
 
 
-class ClusterInput(CamelModel):
-    """One flake input of an inline cluster. It is a url, or a directory on the admin that
+class FamilyInput(CamelModel):
+    """One flake input of an inline family. It is a url, or a directory on the admin that
     is shipped to the template. A bare string is a url."""
     url: str | None = None
     path: Path | None = None
@@ -176,25 +176,25 @@ class ClusterInput(CamelModel):
         return {"url": v} if isinstance(v, str) else v
 
     @model_validator(mode="after")
-    def url_or_path(self) -> "ClusterInput":
+    def url_or_path(self) -> "FamilyInput":
         if (self.url is None) == (self.path is None):
-            raise ConfigError("a cluster input is a url, or a { path = ...; }, and not both")
+            raise ConfigError("a family input is a url, or a { path = ...; }, and not both")
         return self
 
 
-# Every inline nube is built with these two, so an inline cluster must name them.
+# Every inline nube is built with these two, so an inline family must name them.
 PINS = ("nixpkgs", "qixCore")
 # The generated flake uses these names itself.
-RESERVED_INPUTS = ("self", "outer")
+RESERVED_INPUTS = ("self", "realm")
 
 
 # An input's name is written into the generated flake as a nix identifier.
 _INPUT_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_'-]*$")
 
 
-def check_inline_inputs(what: str, inline: bool, inputs: dict[str, ClusterInput]):
+def check_inline_inputs(what: str, inline: bool, inputs: dict[str, FamilyInput]):
     if not inline:
-        # These are refused, because they read like the cluster's pins and would do nothing.
+        # These are refused, because they read like the family's pins and would do nothing.
         if inputs:
             raise ConfigError(f"{what} has `inputs` but is built from flakes, which bring their own. `inputs` are for nubes configured with `nube`")
         return
@@ -210,8 +210,8 @@ def check_inline_inputs(what: str, inline: bool, inputs: dict[str, ClusterInput]
 
 
 class StandaloneVMConfig(VmConfigMixin):
-    # A standalone is a cluster of one.
-    inputs: dict[str, ClusterInput] = {}
+    # A standalone is a family of one.
+    inputs: dict[str, FamilyInput] = {}
 
     @model_validator(mode="after")
     def inline_names_its_pins(self) -> "StandaloneVMConfig":
@@ -219,39 +219,56 @@ class StandaloneVMConfig(VmConfigMixin):
         return self
 
 
-class NubeClusterConfig(CamelModel):
+class NubeFamilyConfig(CamelModel):
     app_vms: dict[str, AppVMConfig]
     template: TemplateVMConfig
-    inputs: dict[str, ClusterInput] = {}
+    inputs: dict[str, FamilyInput] = {}
 
     @model_validator(mode="after")
-    def inline_or_not_as_one(self) -> "NubeClusterConfig":
-        # Inline AppVMs take nixpkgs and qixCore from the cluster's inputs, and flake AppVMs
-        # follow their template's flake. A cluster therefore cannot mix the two.
+    def inline_or_not_as_one(self) -> "NubeFamilyConfig":
+        # Inline AppVMs take nixpkgs and qixCore from the family's inputs, and flake AppVMs
+        # follow their template's flake. A family therefore cannot mix the two.
         if any(vm.inline != self.template.inline for vm in self.app_vms.values()):
-            raise ConfigError("a cluster's template and AppVMs are either all inline (`nube`) or all built from flakes")
-        check_inline_inputs("a cluster", self.template.inline, self.inputs)
-        # The generated flake holds every nube of the cluster, and it names the template's
+            raise ConfigError("a family's template and AppVMs are either all inline (`nube`) or all built from flakes")
+        check_inline_inputs("a family", self.template.inline, self.inputs)
+        # The generated flake holds every nube of the family, and it names the template's
         # nixosConfiguration `template`.
         if self.template.inline and "template" in self.app_vms:
-            raise ConfigError("an AppVM of a cluster configured inline cannot be called `template`")
+            raise ConfigError("an AppVM of a family configured inline cannot be called `template`")
         if self.template.uses_inputs is not None:
             if not self.template.inline:
-                raise ConfigError("a template's `usesInputs` say which of its cluster's inputs its `nube` uses, and this template is built from a flake")
+                raise ConfigError("a template's `usesInputs` say which of its family's inputs its `nube` uses, and this template is built from a flake")
             unknown = [name for name in self.template.uses_inputs if name not in self.inputs]
             if unknown:
-                raise ConfigError(f"a template's `usesInputs` name what its cluster's `inputs` do not have: {', '.join(unknown)}")
+                raise ConfigError(f"a template's `usesInputs` name what its family's `inputs` do not have: {', '.join(unknown)}")
         return self
 
 
 class QixosConfig(CamelModel):
-    nube_clusters: dict[str, NubeClusterConfig] = {}
+    nube_families: dict[str, NubeFamilyConfig] = {}
     standalone_nubes: dict[str, StandaloneVMConfig] = {}
     management_tag: str
     base_template: str
 
+    @model_validator(mode="before")
+    @classmethod
+    def families_were_called_clusters(cls, v):
+        # `nubeClusters` is the name families had before, and a config may still use it.
+        # FAMILIES_EXPR reads the same two names on the template.
+        old = [key for key in ("nubeClusters", "nube_clusters") if isinstance(v, dict) and key in v]
+        if old:
+            if len(old) > 1 or "nubeFamilies" in v or "nube_families" in v:
+                raise ConfigError("a config has `nubeFamilies` or its old name `nubeClusters`, and not both")
+            v = {key: value for key, value in v.items() if key != old[0]} | {"nubeFamilies": v[old[0]]}
+        return v
 
-# eval_config applies this to the outer config before nix serialises it. It keeps the
+
+# The nix expression for a config's families, whichever of the two names it uses. `config`
+# is the realm config's output as the template evaluates it, which no validator has seen.
+FAMILIES_EXPR = "(config.nubeFamilies or config.nubeClusters)"
+
+
+# eval_config applies this to the realm config before nix serialises it. It keeps the
 # admin from evaluating a nube's configuration.
 #
 # An inline nube has a function under `nube`, and calling that function would evaluate
@@ -259,9 +276,9 @@ class QixosConfig(CamelModel):
 # `inline = true` beside it. It first removes any `inline` the config wrote itself, so the
 # flag always means that the attribute set had a `nube`.
 #
-# Everything else passes through unchanged. A cluster's `inputs` are strings, so the admin
+# Everything else passes through unchanged. A family's `inputs` are strings, so the admin
 # fetches nothing they name.
-OUTER_PROJECTION = '''
+REALM_PROJECTION = '''
 config:
 let
   walk = value:
@@ -311,7 +328,7 @@ def live_vault_flake(flake_url: str) -> tuple[str, str, str] | str:
 
 
 def split_flake_argument(flake: str) -> tuple[str, str]:
-    """Split the flake argument into the outer config's url and its output. The output
+    """Split the flake argument into the realm config's url and its output. The output
     gets `qixosConfigurations.` in front when it lacks it."""
     try:
         url, output = flake.rsplit('#', 1)
@@ -325,7 +342,7 @@ def split_flake_argument(flake: str) -> tuple[str, str]:
 def eval_config(flake: str) -> QixosConfig:
     url, output = split_flake_argument(flake)
 
-    command = ["nix", "eval", f"{url}#{output}", "--refresh", "--json", "--apply", OUTER_PROJECTION]
+    command = ["nix", "eval", f"{url}#{output}", "--refresh", "--json", "--apply", REALM_PROJECTION]
 
     try:
         result = subprocess.run(command, capture_output=True, text=True, check=True)

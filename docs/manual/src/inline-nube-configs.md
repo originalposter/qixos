@@ -5,7 +5,7 @@ the realm config. The family lists the flake inputs its nubes need under `inputs
 nube gets a `nube` function that takes those inputs and returns its modules.
 
 ```nix
-nubeClusters.general = {
+nubeFamilies.general = {
   inputs = {
     nixpkgs = "nixpkgs/nixos-unstable";
     qixCore = "git+https://github.com/originalposter/qixos?ref=unstable";
@@ -42,10 +42,44 @@ config. Files ignored by git are left out when it is sent.
 QixOS treats every input as a flake. If an input is a repo of plain nix files, add
 `flake = false`. The nube then gets the path to its files, like `notes` in the example.
 
-To pin an input, put a tag or a commit in its url. An input on a branch stays at the commit
-the template first fetched until you switch with `--update`. Directory inputs and inputs on
-a config vault's `refs/qixos/live` are read again on every switch, so an edit there shows up
-on the next switch.
+To pin an input, put a tag or a commit in its url, or [lock the family](#locking-a-familys-inputs).
+Without a lock, an input on a branch stays at the commit the template first fetched until
+you switch with `--update`. Directory inputs and inputs on a config vault's
+`refs/qixos/live` are read again on every switch, so an edit there shows up on the next
+switch.
+
+## Locking a family's inputs
+
+```
+qixos-rebuild --flake .#mine relock
+```
+
+`relock` resolves each family's url inputs in a disposable, the way it
+[re-locks nube configs](updating.md), and writes the result to
+`families/<template name>.lock` beside the realm config. Keep that file with the realm
+config. Every switch sends it to the template, which builds from the versions in it. A
+template you recreate then gets the same versions, and the lock also pins what the inputs
+themselves depend on. The file is named after the template, so rename it when you rename
+the template.
+
+`relock` moves every input to its newest version. To move one and keep the rest, name it:
+
+```
+qixos-rebuild --flake .#mine relock --input community
+```
+
+The lock is not a `flake.lock` you can run `nix flake update` on. The admin never fetches
+a family's inputs, so `relock` is the only way to change it.
+
+The disposable has to reach every url input. An input only the template can fetch, such
+as a private repo that needs split-ssh, makes the family's relock fail.
+
+An input you added or changed after the last relock is not in the lock. The template
+resolves it by itself on every switch until you relock. Directory inputs and inputs on a
+vault's `refs/qixos/live` are never in it.
+
+With a lock, `switch --update` moves the inputs for that one switch only. The next switch
+starts from the lock again.
 
 ## What the admin runs
 
@@ -62,7 +96,7 @@ has to call it to read the property.
 
 Every nube in a family can read the realm config's `flake.nix`, so it can see every family
 written in it. To keep a family's config away from the others, put it in
-`clusters/<template name>.nix` and import it from `flake.nix`. That file is only sent to
+`families/<template name>.nix` and import it from `flake.nix`. That file is only sent to
 that family's template.
 
 ## Inputs the template can only fetch after it switches
@@ -77,3 +111,7 @@ template.usesInputs = [ "community" ];
 
 The template is built with those, `nixpkgs` and `qixCore`, and fetches the rest after it has
 switched. Its own `nube` can only use the inputs you listed.
+
+If the family has a [lock](#locking-a-familys-inputs), relock after you change the url of
+an input that is not in this list. Until you do, the template fetches that input before it
+switches.

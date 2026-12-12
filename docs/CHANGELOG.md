@@ -2,32 +2,62 @@
 
 ## Unreleased
 
+### Families and the realm config
+`qixos-rebuild` now uses the manual's names in its messages: a template and its AppVMs are
+a family, not a cluster, and the outer config is the realm config. In the realm config,
+`nubeFamilies` is the new name of `nubeClusters`.
+
+- `nubeClusters` still works.
+- An inline family's own file is read from `families/<template name>.nix`. If you kept one
+  in `clusters/`, move it.
+- An inline family can no longer name an input `realm`.
+
 ### A failed switch says what went wrong
 `qixos-rebuild` now follows a failed switch's exit status with what it means and what to
 do about it, for every status a switch can end with, qrexec's 125 to 127 included. Two
 statuses are new. 19 means a lock or build failed because a download could not reach the
 network. 20 means something failed with the template's root volume nearly full. Both used
 to show as a broken config or a failed untar. After a 19 or 20 the admin goes on to the
-next cluster or standalone, as it does after an 18. A template reports them from its second
+next family or standalone, as it does after an 18. A template reports them from its second
 switch on, once it runs the new `qixos.Switch`. A failed git step in a switch now exits 16
 as documented, rather than 13. An apply that would remove a qube other qubes still point to,
 or one dom0 uses as a qubes-wide default, now says so instead of ending in a traceback.
 
-### Nube configs can be written in the outer config
-A cluster can now keep its nubes' configuration in the outer config instead of a flake
+### Nube configs can be written in the realm config
+A family can now keep its nubes' configuration in the realm config instead of a flake
 per nube. It names its flake inputs under `inputs`, and each nube's `nube` is a function
 from those inputs to its `modules`. The manual's page on nube configs in the realm config
 has an example and the rules for versions, local directories and config vaults.
 
-- The admin never calls a `nube` and fetches none of a cluster's `inputs`. It does fetch
-  the outer config's own top-level inputs, so keep everything a nube uses in its
-  cluster's `inputs`.
-- Every nube of an inline cluster can read the outer config's `flake.nix`. Put a cluster
-  in `clusters/<template name>.nix` to keep it from the others.
-- A template takes an inline cluster only after it has switched once to this release
-  from a flake. New inline clusters need a base template on this release.
+- The admin never calls a `nube` and fetches none of a family's `inputs`. It does fetch
+  the realm config's own top-level inputs, so keep everything a nube uses in its
+  family's `inputs`.
+- Every nube of an inline family can read the realm config's `flake.nix`. Put a family
+  in `families/<template name>.nix` to keep it from the others.
+- A template takes an inline family only after it has switched once to this release
+  from a flake. New inline families need a base template on this release.
 - The generated flake moved from `/var/qixos/template-flake` to `/var/qixos/flake`. The
   old directory stays until you delete it.
+
+### A lock for an inline family's inputs
+`qixos-rebuild relock` now locks the url inputs of each family written in the realm
+config, in a disposable, and writes the lock to `families/<template name>.lock` beside the
+realm config. Each switch sends that file to the template, which builds from the versions
+in it. `relock --input <name>` moves one input and keeps the others. The manual's page on
+nube configs in the realm config has the details.
+
+- `relock` now starts a disposable for every inline family, so a realm with inline
+  families needs a lock nube and the `qixos.LockFlakes` policy line. The disposable has to
+  reach every url input of the family. An input only the template can fetch, such as a
+  private repo behind split-ssh, fails that family's relock.
+- A template uses the lock only once it runs this release. Until then a switch still
+  succeeds and builds from the template's own lock, so move `qixCore` there once with
+  `switch --update`. A family cloned from an older base template needs the same.
+- `relock --input` needs the lock nube to run this release.
+- `relock` no longer prints what its disposables print, for localFlakes as well. Pass
+  `--print-from-disposable` to see it, for example when a relock fails.
+- A family with a lock goes back to the lock on the switch after a `switch --update`.
+  Use `relock` to move its inputs.
 
 ### Qubes agents updated to the Qubes 4.3 release
 The Qubes packages in every nube now match a Qubes 4.3 dom0.
@@ -63,8 +93,9 @@ from a `localFlake` or from a config vault's `refs/qixos/live` (qixos-community'
 Neither the admin nor the vault runs nix on an inner config: each flake goes to a
 disposable of its own over `qixos.LockFlakes`, which every nube now has, and the lock it
 sends back is checked and written into the admin's checkout or the vault's worktree. The
-disposable's output is printed for a localFlake, and kept in the vault's
-`~/.local/state/qixos/relock-<repo>.log` for a vault, which ends saying which flakes were
+admin does not show what a disposable prints unless you pass
+`relock --print-from-disposable`. A vault keeps it in
+`~/.local/state/qixos/relock-<repo>.log`, which ends saying which flakes were
 re-locked and which were not, and why. Every other nube is listed with the reason it was
 left alone: a flake on a forge, or one on a branch, tag or rev. Only each nube's own
 `flake.lock` moves: a flake it reaches by a relative `path:` input keeps its own pins.

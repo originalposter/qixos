@@ -47,7 +47,7 @@ class FlakeAndDir(BaseModel):
 
 
 class InlineInput(BaseModel):
-    """One input of an inline cluster's generated flake. It is a url, or the name of a
+    """One input of an inline family's generated flake. It is a url, or the name of a
     shipped directory that is the whole input."""
     url: str | None = None
     dir_name: DirName | None = None
@@ -59,26 +59,29 @@ class InlineInput(BaseModel):
 
 
 class InlineNubes(BaseModel):
-    """An inline cluster as the template receives it. It says where the outer config is and
-    lists the cluster's inputs. For each nube it gives the nix expression that reaches the
-    nube's `nube` function from `config`, which is the outer config's output being applied."""
-    # The shipped directory that holds the outer config's flake.nix, and its flake.lock if
+    """An inline family as the template receives it. It says where the realm config is and
+    lists the family's inputs. For each nube it gives the nix expression that reaches the
+    nube's `nube` function from `config`, which is the realm config's output being applied."""
+    # The shipped directory that holds the realm config's flake.nix, and its flake.lock if
     # it has one.
-    outer_dir: DirName
+    realm_dir: DirName
     # The `qixosConfigurations.<name>` being applied.
-    outer_output: Output
+    realm_output: Output
     inputs: dict[str, InlineInput]
     # The inputs the template itself is built with, besides nixpkgs and qixCore. None
     # means all of them.
     template_uses_inputs: list[str] | None = None
     template: NixExpr
     appvms: dict[VmName, NixExpr]
+    # The family's lock from the admin, as a path inside realm_dir, or None when it has
+    # none. A switch from before this field drops it and keeps its own lock.
+    lock: str | None = None
 
 
 class ProtocolJson(BaseModel):
     # None if not local
     template_dirname: DirName | None = None
-    # The template's flake, for a cluster built from flakes. An inline cluster has none.
+    # The template's flake, for a family built from flakes. An inline family has none.
     template_flake: Flake | None = None
     remote_appvms: dict[VmName, Flake]
     local_appvms: dict[VmName, FlakeAndDir]
@@ -86,7 +89,7 @@ class ProtocolJson(BaseModel):
     tar_dirs: list[DirName]
     update_lockfile: bool
     standalone: bool = False
-    # Set when the cluster's nubes are written in the outer config. The AppVM dicts above
+    # Set when the family's nubes are written in the realm config. The AppVM dicts above
     # are then empty. A v0 switch does not know this field and pydantic would drop it
     # silently, so a blob that has it is sent as v1, which an old switch refuses.
     inline: "InlineNubes | None" = None

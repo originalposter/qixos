@@ -1,7 +1,7 @@
 from qubesadmin.app import QubesBase
 from qubesadmin.vm import QubesVM
 from qubesadmin.exc import QubesDaemonAccessError
-from .config import QUBES_DEFAULT, QUBES_NONE, AppVMConfig, NubeClusterConfig, QixosConfig, StandaloneVMConfig, VmConfigMixin, VmProperties
+from .config import QUBES_DEFAULT, QUBES_NONE, AppVMConfig, NubeFamilyConfig, QixosConfig, StandaloneVMConfig, VmConfigMixin, VmProperties
 from .errors import GlobalDefaultVmError, VmStillReferencedError, DuplicateVmName, NoBaseTemplateError, NoDispVmTemplateError, QubesError, RenameError, NoNetVmError
 from dataclasses import dataclass
 import traceback
@@ -32,7 +32,7 @@ class ReconcileDiff:
 class VmChanges:
     # from : to
     vms_to_rename: dict[VmName, VmName]
-    templatevms_to_create: dict[TemplateVmName, NubeClusterConfig]
+    templatevms_to_create: dict[TemplateVmName, NubeFamilyConfig]
     appvms_to_create: dict[AppVmName, tuple[TemplateVmName, AppVMConfig]]
     standalonevms_to_create: dict[VmName, StandaloneVMConfig]
     reconcile_diff: ReconcileDiff
@@ -86,7 +86,7 @@ def get_managed_vms(app: QubesBase, management_tag: str) -> dict[str, QubesVM]:
 def calculate_reconcile_diffs(
         app: QubesBase,
         managed: dict[str, QubesVM],
-        desired_nube_clusters: dict[TemplateVmName, NubeClusterConfig],
+        desired_nube_families: dict[TemplateVmName, NubeFamilyConfig],
         desired_standalone_nubes: dict[VmName, StandaloneVMConfig]
 ) -> ReconcileDiff:
     # A VM not in `managed` does not exist yet, so there is nothing to compare against and
@@ -95,8 +95,8 @@ def calculate_reconcile_diffs(
 
     # Set template for app VMs
     app_vms_templates = {}
-    for desired_template_name, desired_nube_cluster_config in desired_nube_clusters.items():
-        for app_vm_name, _ in desired_nube_cluster_config.app_vms.items():
+    for desired_template_name, desired_nube_family_config in desired_nube_families.items():
+        for app_vm_name, _ in desired_nube_family_config.app_vms.items():
             if app_vm_name not in managed:
                 # Has not been created yet
                 continue
@@ -111,7 +111,7 @@ def calculate_reconcile_diffs(
     properties = {}
     for prop in list(VmProperties.__annotations__):
         for vm_name, desired_vm_config, curr_vm in _managed_vms(
-                managed, desired_nube_clusters, desired_standalone_nubes):
+                managed, desired_nube_families, desired_standalone_nubes):
             desired = getattr(desired_vm_config.properties, prop, None)
             if desired is None:
                 continue
@@ -121,18 +121,18 @@ def calculate_reconcile_diffs(
     # Set delete_on_removal
     delete_on_removal = {}
     for vm_name, desired_vm_config, _ in _managed_vms(
-            managed, desired_nube_clusters, desired_standalone_nubes):
+            managed, desired_nube_families, desired_standalone_nubes):
         if desired_vm_config.delete_on_removal != should_delete_on_removal(vm_name):
             delete_on_removal[vm_name] = desired_vm_config.delete_on_removal
 
-    volumes = _volumes_to_grow(managed, desired_nube_clusters, desired_standalone_nubes)
+    volumes = _volumes_to_grow(managed, desired_nube_families, desired_standalone_nubes)
 
     return ReconcileDiff(app_vms_templates, properties, delete_on_removal, volumes)
 
 
 def _volumes_to_grow(
         managed: dict[VmName, CurrentVM],
-        clusters: dict[TemplateVmName, NubeClusterConfig],
+        families: dict[TemplateVmName, NubeFamilyConfig],
         standalones: dict[VmName, StandaloneVMConfig],
 ) -> dict[VmName, dict[VolumeName, int]]:
     """Volumes the config wants bigger than they are.
@@ -143,7 +143,7 @@ def _volumes_to_grow(
     number that produced it, and growing one by hand is a thing people do.
     """
     to_grow = {}
-    for vm_name, desired_vm_config, curr_vm in _managed_vms(managed, clusters, standalones):
+    for vm_name, desired_vm_config, curr_vm in _managed_vms(managed, families, standalones):
         for volume, desired in desired_vm_config.volumes.model_dump().items():
             if desired is None:
                 continue
@@ -153,26 +153,26 @@ def _volumes_to_grow(
 
 
 def _declared_vms(
-        clusters: dict[TemplateVmName, NubeClusterConfig],
+        families: dict[TemplateVmName, NubeFamilyConfig],
         standalones: dict[VmName, StandaloneVMConfig],
 ) -> Iterator[tuple[VmName, VmConfigMixin]]:
     """Every VM these declare, whatever its class."""
-    for tmpl_name, cluster_conf in clusters.items():
-        yield from cluster_conf.app_vms.items()
-        yield tmpl_name, cluster_conf.template
+    for tmpl_name, family_conf in families.items():
+        yield from family_conf.app_vms.items()
+        yield tmpl_name, family_conf.template
     yield from standalones.items()
 
 
 def _managed_vms(
         managed: dict[VmName, CurrentVM],
-        clusters: dict[TemplateVmName, NubeClusterConfig],
+        families: dict[TemplateVmName, NubeFamilyConfig],
         standalones: dict[VmName, StandaloneVMConfig],
 ) -> Iterator[tuple[VmName, VmConfigMixin, CurrentVM]]:
     """Declared VMs that exist, paired with the qube as it stands.
 
     One that is absent has not been created yet, so there is nothing to compare against.
     """
-    for vm_name, desired in _declared_vms(clusters, standalones):
+    for vm_name, desired in _declared_vms(families, standalones):
         if vm_name in managed:
             yield vm_name, desired, managed[vm_name]
 
@@ -287,7 +287,7 @@ def validate(app: QubesBase, config: QixosConfig, qixos_config_flake: str):
     # defined later in the config.
     provides_network = {}
     template_for_dispvms = {}
-    for vm_name, vm_conf in _declared_vms(config.nube_clusters, config.standalone_nubes):
+    for vm_name, vm_conf in _declared_vms(config.nube_families, config.standalone_nubes):
         provides_network[vm_name] = vm_conf.properties.provides_network
         template_for_dispvms[vm_name] = vm_conf.properties.template_for_dispvms
 
@@ -297,7 +297,7 @@ def validate(app: QubesBase, config: QixosConfig, qixos_config_flake: str):
     # - vm renamed from exists or two VMs rename from the same VM
     vm_names = set()
     renamed_from_vm_names = set()
-    for vm_name, vm_conf in _declared_vms(config.nube_clusters, config.standalone_nubes):
+    for vm_name, vm_conf in _declared_vms(config.nube_families, config.standalone_nubes):
         # Validate each VM appearing only once
         if vm_name in vm_names:
             raise DuplicateVmName(vm_name)
@@ -337,14 +337,14 @@ def validate(app: QubesBase, config: QixosConfig, qixos_config_flake: str):
 
 def diff(app: QubesBase, config: QixosConfig, managed: dict[str, QubesVM]) -> VmChanges:
     desired_template_vms = {
-        template_name: cluster_config
-        for template_name, cluster_config in config.nube_clusters.items()
+        template_name: family_config
+        for template_name, family_config in config.nube_families.items()
     }
 
     desired_app_vms = {
         vm_name: (tmpl_name, vm_config)
-        for tmpl_name, cluster in config.nube_clusters.items()
-        for vm_name, vm_config in cluster.app_vms.items()
+        for tmpl_name, family in config.nube_families.items()
+        for vm_name, vm_config in family.app_vms.items()
     }
 
     desired_standalone_vms = {
@@ -353,8 +353,8 @@ def diff(app: QubesBase, config: QixosConfig, managed: dict[str, QubesVM]) -> Vm
     }
 
     vms_to_rename = {}
-    for tmpl_name, cluster_conf in desired_template_vms.items():
-        rename_from = cluster_conf.template.rename_from
+    for tmpl_name, family_conf in desired_template_vms.items():
+        rename_from = family_conf.template.rename_from
         if rename_from is not None:
             vms_to_rename[rename_from] = tmpl_name
             if rename_from not in managed:

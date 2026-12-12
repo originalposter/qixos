@@ -5,7 +5,7 @@ import os
 import hashlib
 
 from qixos_rebuild.errors import LocalFlakeError, QixosSwitchError
-from .config import ClusterInput, live_vault_flake, LocalFlake, QixosConfig, NubeClusterConfig, StandaloneVMConfig, split_flake_argument
+from .config import FAMILIES_EXPR, FamilyInput, live_vault_flake, LocalFlake, QixosConfig, NubeFamilyConfig, StandaloneVMConfig, split_flake_argument
 from qubesadmin.app import QubesBase
 from pathlib import Path
 from qixos_rebuild.qrexec.protocol import ProtocolJson, Flake, FlakeAndDir, InlineInput, InlineNubes, OomKillerError, AppVmBuildError, NetworkError, DiskFullError, VersionNotSupportedError, SWITCH_LOG_PATH
@@ -127,7 +127,7 @@ def _archive_worktree(root: Path, out):
     # onto the admin brings its .git/config, whose commands `add -A` would run
     # (core.fsmonitor, filters). So a file force-added despite .gitignore stays here too.
     #
-    # Run from root: qixos-rebuild's cwd is usually the outer config's dir inside the
+    # Run from root: qixos-rebuild's cwd is usually the realm config's dir inside the
     # tree, git takes a cwd inside the work tree as a prefix, and git archive then writes
     # that subdirectory alone.
     with tempfile.TemporaryDirectory() as d:
@@ -260,8 +260,13 @@ def switch_protocol(tmpl_name: str, blob: ProtocolJson, tardirs: list[Path]):
     log.info("[%s] qixos.Switch finished successfully", tmpl_name)
 
 
-def _tar_git_files(directory: Path, pathspecs: list[str]) -> Path:
-    """Tar the files under directory that match pathspecs, as `git add -A` would take them.
+# An inline family's lock, relative to the realm config. `qixos-rebuild relock` writes it
+# and the switch ships it.
+FAMILY_LOCK = "families/{name}.lock"
+
+
+def _git_files(directory: Path, pathspecs: list[str]) -> list[str]:
+    """List the files under directory that match pathspecs, as `git add -A` would take them.
 
     Files that .gitignore excludes stay on the admin, as for a localFlake. Symlinks are
     left out. The template refuses a tar with a symlink that points outside it, and
@@ -276,7 +281,18 @@ def _tar_git_files(directory: Path, pathspecs: list[str]) -> Path:
         ).stdout
     except subprocess.CalledProcessError:
         raise LocalFlakeError.not_in_a_git_repo(directory)
-    files = [f for f in listed.decode().split("\0") if f and not (directory / f).is_symlink() and (directory / f).is_file()]
+
+    # git reads a pathspec as a directory too. A pathspec that names a file must not bring
+    # in a directory of that name, which can be another family's: only one ending in a
+    # slash, or `.`, takes what is under it.
+    def named(f: str) -> bool:
+        return any(spec == "." or f == spec or (spec.endswith("/") and f.startswith(spec)) for spec in pathspecs)
+    return [f for f in listed.decode().split("\0") if f and named(f) and not (directory / f).is_symlink() and (directory / f).is_file()]
+
+
+def _tar_git_files(directory: Path, pathspecs: list[str]) -> Path:
+    """Tar the files `_git_files` lists."""
+    files = _git_files(directory, pathspecs)
     with tempfile.NamedTemporaryFile(suffix=".tar", delete=False) as tmp:
         try:
             subprocess.run(["tar", "-C", str(directory), "--null", "-T", "-", "-c"], input="\0".join(files).encode(), stdout=tmp, check=True)
@@ -286,27 +302,33 @@ def _tar_git_files(directory: Path, pathspecs: list[str]) -> Path:
         return Path(tmp.name)
 
 
-def _switch_inline(name: str, inputs: dict[str, ClusterInput], template: str, appvms: dict[str, str], outer_output: str,
+def _switch_inline(name: str, inputs: dict[str, FamilyInput], template: str, appvms: dict[str, str], realm_output: str,
                    qixos_config_dir: Path, update_lockfile: bool, standalone: bool, template_uses_inputs: list[str] | None = None):
-    """Switch a cluster whose nubes are written in the outer config.
+    """Switch a family whose nubes are written in the realm config.
 
-    Everything sent to the template lands in the cluster's store, which every nube of the
-    cluster can read. So the template is sent only the outer config's flake.nix, its
-    flake.lock, and the cluster's own file or directory under clusters/. A cluster written
-    in its own file is thereby kept from the other clusters. Their templates never force
+    Everything sent to the template lands in the family's store, which every nube of the
+    family can read. So the template is sent only the realm config's flake.nix, its
+    flake.lock, and the family's own file or directory under families/. A family written
+    in its own file is thereby kept from the other families. Their templates never force
     the import of a file they were not sent. A directory input is sent alone for the same
     reason.
     """
     if not (qixos_config_dir / "flake.nix").is_file():
-        raise LocalFlakeError(f"[{name}] is configured inline, which needs the outer config to be a directory on this admin, and {qixos_config_dir} has no flake.nix")
+        raise LocalFlakeError(f"[{name}] is configured inline, which needs the realm config to be a directory on this admin, and {qixos_config_dir} has no flake.nix")
     tar_dirs: list[str] = []
     archived_paths: list[Path] = []
     try:
-        outer_dir = f"outer-config-{name}"
-        # flake.lock is shipped so that the template reads the outer config's own inputs at
+        realm_dir = f"realm-config-{name}"
+        # flake.lock is shipped so that the template reads the realm config's own inputs at
         # the versions the admin read them.
-        archived_paths.append(_tar_git_files(qixos_config_dir, ["flake.nix", "flake.lock", f"clusters/{name}.nix", f"clusters/{name}/"]))
-        tar_dirs.append(outer_dir)
+        lock = FAMILY_LOCK.format(name=name)
+        has_lock = _git_files(qixos_config_dir, [lock]) == [lock]
+        # A directory of that name is the files of a family called `<name>.lock`.
+        if not has_lock and os.path.lexists(qixos_config_dir / lock) and not os.path.isdir(qixos_config_dir / lock):
+            # Switching without it would resolve every input afresh and say nothing.
+            raise LocalFlakeError(f"[{name}] has a lock at {lock} that would not be sent to the template. It has to be a file that git does not ignore, reached without a symlink")
+        archived_paths.append(_tar_git_files(qixos_config_dir, ["flake.nix", "flake.lock", f"families/{name}.nix", f"families/{name}/", lock]))
+        tar_dirs.append(realm_dir)
 
         shipped = {}
         for input_name, given in inputs.items():
@@ -328,7 +350,8 @@ def _switch_inline(name: str, inputs: dict[str, ClusterInput], template: str, ap
             tar_dirs=tar_dirs,
             update_lockfile=update_lockfile,
             standalone=standalone,
-            inline=InlineNubes(outer_dir=outer_dir, outer_output=outer_output, inputs=shipped, template_uses_inputs=template_uses_inputs, template=template, appvms=appvms),
+            inline=InlineNubes(realm_dir=realm_dir, realm_output=realm_output, inputs=shipped, template_uses_inputs=template_uses_inputs, template=template, appvms=appvms,
+                               lock=lock if has_lock else None),
         )
         log.info("protocol_blob: %s", protocol_blob.model_dump_json(indent=2))
         switch_protocol(name, protocol_blob, archived_paths)
@@ -337,11 +360,11 @@ def _switch_inline(name: str, inputs: dict[str, ClusterInput], template: str, ap
             os.unlink(archive_path)
 
 
-def ping_standalone(standalone_name: str, standalone_config: StandaloneVMConfig, qixos_config_dir: Path, update_lockfile: bool, outer_output: str):
+def ping_standalone(standalone_name: str, standalone_config: StandaloneVMConfig, qixos_config_dir: Path, update_lockfile: bool, realm_output: str):
     log.info("ping standalone [%s]", standalone_name)
     if standalone_config.inline:
         _switch_inline(standalone_name, standalone_config.inputs, f'config.standaloneNubes."{standalone_name}".nube', {},
-                       outer_output, qixos_config_dir, update_lockfile, True)
+                       realm_output, qixos_config_dir, update_lockfile, True)
         return
     tar_dirs = []
     archived_paths = []
@@ -384,18 +407,18 @@ def ping_standalone(standalone_name: str, standalone_config: StandaloneVMConfig,
         os.unlink(archive_path)
 
 
-def ping_template(tmpl_name: str, cluster_config: NubeClusterConfig, qixos_config_dir: Path, update_lockfile: bool, outer_output: str):
+def ping_template(tmpl_name: str, family_config: NubeFamilyConfig, qixos_config_dir: Path, update_lockfile: bool, realm_output: str):
     log.info("switching template [%s]", tmpl_name)
-    if cluster_config.template.inline:
-        cluster = f'config.nubeClusters."{tmpl_name}"'
-        _switch_inline(tmpl_name, cluster_config.inputs, f'{cluster}.template.nube',
-                       {name: f'{cluster}.appVms."{name}".nube' for name in cluster_config.app_vms},
-                       outer_output, qixos_config_dir, update_lockfile, False, cluster_config.template.uses_inputs)
+    if family_config.template.inline:
+        family = f'{FAMILIES_EXPR}."{tmpl_name}"'
+        _switch_inline(tmpl_name, family_config.inputs, f'{family}.template.nube',
+                       {name: f'{family}.appVms."{name}".nube' for name in family_config.app_vms},
+                       realm_output, qixos_config_dir, update_lockfile, False, family_config.template.uses_inputs)
         return
     tar_dirs = []
     archived_paths = []
 
-    template = cluster_config.template
+    template = family_config.template
     if template.local_flake is not None:
         # We are hashing here to get a name that will disambiguate different paths with the
         # same ending directory name.
@@ -418,7 +441,7 @@ def ping_template(tmpl_name: str, cluster_config: NubeClusterConfig, qixos_confi
 
     remote_appvms = {}
     local_appvms = {}
-    for vm_name, nube in cluster_config.app_vms.items():
+    for vm_name, nube in family_config.app_vms.items():
         if nube.local_flake is not None:
             flake_path, tardir = local_flake_path_and_root(nube.local_flake, qixos_config_dir)
             hash = hashlib.sha256(str(tardir).encode()).hexdigest()[:8]
@@ -459,18 +482,18 @@ def ping_template(tmpl_name: str, cluster_config: NubeClusterConfig, qixos_confi
     try:
         switch_protocol(tmpl_name, protocol_blob, archived_paths)
     finally:
-        # Also on failure, now that one cluster failing is not the end of the run.
+        # Also on failure, now that one family failing is not the end of the run.
         for archive_path in archived_paths:
             os.unlink(archive_path)
 
 
 def switch_templates(config: QixosConfig, app: QubesBase, flake_argument: str, only: list[str] | None = None, update_lockfile: bool = False):
     log.info("switch templates")
-    _, outer_output = split_flake_argument(flake_argument)
+    _, realm_output = split_flake_argument(flake_argument)
     log.debug("config: ", config)
     switched_something = False
     not_switched = []
-    for tmpl_name, cluster_config in config.nube_clusters.items():
+    for tmpl_name, family_config in config.nube_families.items():
         if only is not None and tmpl_name not in only:
             # If only is set we only switch a subset of templates
             continue
@@ -483,12 +506,12 @@ def switch_templates(config: QixosConfig, app: QubesBase, flake_argument: str, o
 
         qixos_config_dir = _flake_argument_to_qixos_config_dir(flake_argument)
 
-        # The template and the AppVMs that did build are good, so this cluster is shut
+        # The template and the AppVMs that did build are good, so this family is shut
         # down to commit them and the rest are still switched. A full disk or no network
         # can come after the template switched too, and shutting down a template that did
         # not switch costs nothing.
         try:
-            ping_template(tmpl_name, cluster_config, qixos_config_dir, update_lockfile, outer_output)
+            ping_template(tmpl_name, family_config, qixos_config_dir, update_lockfile, realm_output)
         except (AppVmBuildError, NetworkError, DiskFullError) as e:
             log.error("%s", e)
             not_switched.append(tmpl_name)
@@ -508,9 +531,9 @@ def switch_templates(config: QixosConfig, app: QubesBase, flake_argument: str, o
 
         qixos_config_dir = _flake_argument_to_qixos_config_dir(flake_argument)
 
-        # As for a cluster: a full disk or no network costs only this standalone.
+        # As for a family: a full disk or no network costs only this standalone.
         try:
-            ping_standalone(standalone_name, standalone_config, qixos_config_dir, update_lockfile, outer_output)
+            ping_standalone(standalone_name, standalone_config, qixos_config_dir, update_lockfile, realm_output)
         except (NetworkError, DiskFullError) as e:
             log.error("%s", e)
             not_switched.append(standalone_name)

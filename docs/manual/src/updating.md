@@ -30,6 +30,10 @@ only that. The lock is checked before it is written, and a malicious flake can a
 that disposable, which is thrown away afterwards, not the admin or the vault. The cost is
 speed: every flake starts a disposable and fetches its inputs from scratch.
 
+The admin does not show what a disposable prints while it works, since that is text from a
+qube that fetched from the network. When a relock fails and you need to see why, run it
+again with `--print-from-disposable`.
+
 ### Setting it up
 
 The disposables come from a lock nube: a nube with a netvm and

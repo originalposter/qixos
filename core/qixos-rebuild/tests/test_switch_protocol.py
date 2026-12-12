@@ -1,6 +1,6 @@
 """qixos.Switch is a one-way channel: nothing the template writes reaches the admin.
 
-A template evaluates and builds the inner configs of every AppVM in its cluster, and those
+A template evaluates and builds the inner configs of every AppVM in its family, and those
 are not trusted (desiderata 3). The exit status is the only thing the admin is meant to
 learn from a switch, so the service's stdout, which is the one stream qrexec connects back
 to the caller, is closed rather than inherited.
@@ -163,13 +163,13 @@ def test_error_codes_survive_a_process_exit():
     assert len(set(codes.values())) == len(codes), f"duplicate codes: {codes}"
 
 
-# BLOB as the switch of a cluster whose nubes are written in the outer config.
+# BLOB as the switch of a family whose nubes are written in the realm config.
 INLINE_BLOB = ProtocolJson(
     remote_appvms={}, local_appvms={}, tar_dirs=[], update_lockfile=False,
     inline=protocol.InlineNubes(
-        outer_dir="outer-config-c", outer_output="qixosConfigurations.x",
+        realm_dir="realm-config-c", realm_output="qixosConfigurations.x",
         inputs={"nixpkgs": protocol.InlineInput(url="n"), "qixCore": protocol.InlineInput(url="q")},
-        template='config.nubeClusters."c".template.nube', appvms={},
+        template='config.nubeFamilies."c".template.nube', appvms={},
     ),
 )
 
@@ -180,9 +180,9 @@ def sent_version(handle):
     return version
 
 
-def test_only_an_inline_cluster_is_sent_as_v1(qrexec):
+def test_only_an_inline_family_is_sent_as_v1(qrexec):
     """An old switch drops a field it does not know. It would then try to build a template
-    flake, which an inline cluster does not have. Sending v1 makes it refuse instead.
+    flake, which an inline family does not have. Sending v1 makes it refuse instead.
     Everything else still goes as v0, so an old switch takes every switch that does not
     need a new one. That includes the switch that installs the new one."""
     for blob, version in ((BLOB, b"v0"), (INLINE_BLOB, b"v1")):
@@ -213,7 +213,7 @@ def test_a_template_refusing_v1_is_told_what_to_do(qrexec, tmp_path):
     blob and a tar to write. Those writes fail, and the exit status says why."""
     fake = qrexec(returncode=protocol.VersionNotSupportedError.ERROR_CODE)
     fake.handle._stdin = RefusingStdin()
-    archive = tmp_path / "outer.tar"
+    archive = tmp_path / "realm.tar"
     archive.write_bytes(b"x" * 100_000)
 
     with pytest.raises(QixosSwitchError) as raised:
@@ -226,7 +226,7 @@ def test_an_exit_0_after_an_incomplete_send_is_not_a_switch(qrexec, tmp_path):
     """A service that stopped reading did not switch to what was sent, whatever it exited."""
     fake = qrexec(returncode=0)
     fake.handle._stdin = RefusingStdin()
-    archive = tmp_path / "outer.tar"
+    archive = tmp_path / "realm.tar"
     archive.write_bytes(b"x" * 100_000)
 
     with pytest.raises(QixosSwitchError):

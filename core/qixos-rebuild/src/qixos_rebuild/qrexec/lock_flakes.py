@@ -13,7 +13,9 @@ What `qixos-rebuild relock` relies on, and where each is held:
 3. The admin hears only a vault's exit status (relock.py). A disposable's answer it reads
    itself, through 4 and 5.
 4. A disposable's answer is data: under MAX_LOCK_BYTES and JSON shaped like a lock, or
-   refused (read_flake_lock). Its log is escape-filtered and capped (lock_in_disposable).
+   refused (read_flake_lock). What it prints cannot be checked like that, so the admin
+   does not read it unless asked to. A vault keeps it as its log, escape-filtered and
+   capped (lock_in_disposable).
 5. A lock is written only as flake.lock in flake_dir under the worktree, through no
    symlink, since pushers decide the worktree's contents (write_flake_lock).
 6. flake_dir is relative with no `..` (Dir), and a repo name reaches only a repo inside
@@ -50,11 +52,14 @@ from pathlib import Path, PurePosixPath
 from typing import Annotated, BinaryIO
 from urllib.parse import quote
 
-from pydantic import AfterValidator, BaseModel
+from pydantic import AfterValidator, BaseModel, StringConstraints
 
 SERVICE = "qixos.LockFlakes"
 
-PROTOCOL_VERSION = 0
+# The newest request this side understands. A caller sends the lowest version that carries
+# what it asks for, so a lock nube on an older core still serves every request it can.
+# Version 1 added LockRequest.inputs.
+PROTOCOL_VERSION = 1
 VERSION_TOO_NEW = 3
 
 # Far above any real lock, and refused before it is read into memory.
@@ -88,6 +93,10 @@ class LockRequest(BaseModel):
     """What a caller asks one disposable for."""
     version: int = 0
     dir: Dir
+    # The inputs to update, by name. Every other input keeps its pin. None updates them
+    # all. They become arguments of nix in the disposable, and a vault sends requests too,
+    # so each has to be a name and can never be an option.
+    inputs: list[Annotated[str, StringConstraints(pattern=r"^[A-Za-z_][A-Za-z0-9_'-]*$")]] | None = None
 
 
 class RelockRequest(BaseModel):
@@ -119,15 +128,16 @@ def _wait_for_own_switch():
         time.sleep(1)
 
 
-def lock_dir(root: Path, flake_dir: str, out: BinaryIO) -> bool:
-    """Re-lock flake_dir of the tree at root, writing the lock to out. True if it did."""
+def lock_dir(root: Path, flake_dir: str, out: BinaryIO, inputs: list[str] | None = None) -> bool:
+    """Re-lock flake_dir of the tree at root, writing the lock to out. True if it did.
+    With `inputs`, only those are updated."""
     print(f"re-locking {flake_dir}", file=sys.stderr, flush=True)
     # path:, so the tree needs no .git. stdout to fd 2, since this process's stdout is the
     # protocol. --refresh because the disposable's home, ~/.cache/nix with it, is a copy of
     # the lock nube's, and nix would take a fetch cached there over upstream.
     result = subprocess.run(
         ["nix", "--extra-experimental-features", "nix-command flakes",
-         "flake", "update", "--refresh",
+         "flake", "update", *(inputs or []), "--refresh",
          "--flake", f"path:{root}?dir={quote(flake_dir)}"],
         stdout=2,
     )
@@ -159,7 +169,7 @@ def serve():
         with tarfile.open(fileobj=sys.stdin.buffer, mode="r|") as tar:
             tar.extractall(root, filter=keep_safe)
         _wait_for_own_switch()
-        ok = lock_dir(Path(root), request.dir, sys.stdout.buffer)
+        ok = lock_dir(Path(root), request.dir, sys.stdout.buffer, request.inputs)
     sys.exit(0 if ok else 1)
 
 
@@ -293,24 +303,29 @@ def copy_capped(src: BinaryIO, dst: BinaryIO, cap: int):
                 dst.write(b"\n[the rest of this disposable's output was dropped]\n")
 
 
-def lock_in_disposable(tar: Path, flake_dir: str, worktree: Path, log: BinaryIO) -> str | None:
+def lock_in_disposable(tar: Path, flake_dir: str, worktree: Path, log: BinaryIO | None, inputs: list[str] | None = None) -> str | None:
     """Re-lock flake_dir of the tree in tar in a disposable, writing the lock in worktree.
 
     None if it was written, else why not. Which disposable is dom0's choice: the call asks
-    for `@dispvm` and the policy line redirects it to the lock nube.
+    for `@dispvm` and the policy line redirects it to the lock nube. With `inputs`, only
+    those inputs are updated. What the disposable prints goes to `log`, and is not read at
+    all when that is None.
     """
     before = flake_state_in_tar(tar, flake_dir)
     # Escapes filtered, so the log is text for whoever reads it.
     proc = subprocess.Popen(
         ["qrexec-client-vm", "--filter-escape-chars-stderr", "@dispvm", f"{SERVICE}+"],
-        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL if log is None else subprocess.PIPE,
     )
-    assert proc.stdin and proc.stdout and proc.stderr
+    assert proc.stdin and proc.stdout
 
     def send():
         try:
-            request = LockRequest(version=PROTOCOL_VERSION, dir=flake_dir)
-            proc.stdin.write(request.model_dump_json().encode() + b"\n")
+            # Version 1 only when inputs are named. A disposable that knows only version 0
+            # would drop the names and update every input, so it has to refuse this one.
+            request = LockRequest(version=1 if inputs else 0, dir=flake_dir, inputs=inputs or None)
+            proc.stdin.write(request.model_dump_json(exclude_none=True).encode() + b"\n")
             with open(tar, "rb") as f:
                 while chunk := f.read(65536):
                     proc.stdin.write(chunk)
@@ -318,15 +333,16 @@ def lock_in_disposable(tar: Path, flake_dir: str, worktree: Path, log: BinaryIO)
         except BrokenPipeError:
             pass
 
+    expired = threading.Event()
+
     def expire():
-        log.write(f"gave up on the disposable after {LOCK_DEADLINE}s\n".encode())
+        expired.set()
         proc.kill()
 
     # A thread per stream, so a disposable cannot wedge the call on a full pipe.
-    threads = [
-        threading.Thread(target=send),
-        threading.Thread(target=copy_capped, args=(proc.stderr, log, LOG_CAP)),
-    ]
+    threads = [threading.Thread(target=send)]
+    if log is not None:
+        threads.append(threading.Thread(target=copy_capped, args=(proc.stderr, log, LOG_CAP)))
     timer = threading.Timer(LOCK_DEADLINE, expire)
     for t in [*threads, timer]:
         t.start()
@@ -345,8 +361,11 @@ def lock_in_disposable(tar: Path, flake_dir: str, worktree: Path, log: BinaryIO)
             t.join()
     # The status first: a disposable that failed sends nothing, which is no lock either,
     # and the status is the reason.
+    if expired.is_set():
+        return f"gave up on the disposable after {LOCK_DEADLINE}s"
     if status == VERSION_TOO_NEW:
-        return f"the disposable speaks an older protocol than {PROTOCOL_VERSION}"
+        return ("the lock nube runs a core from before `relock --input`, so it cannot update "
+                "single inputs. Update the lock nube, or relock without --input")
     if status != 0:
         return f"the disposable could not lock it, exit status {status}"
     # read_flake_lock gives the lock as bytes, or as a str the reason there is none.
@@ -355,14 +374,15 @@ def lock_in_disposable(tar: Path, flake_dir: str, worktree: Path, log: BinaryIO)
     return write_flake_lock(worktree, flake_dir, answer, before)
 
 
-def relock_tree(tar: Path, dirs: list[str], worktree: Path, log: BinaryIO) -> dict[str, str]:
+def relock_tree(tar: Path, dirs: list[str], worktree: Path, log: BinaryIO, disposable_log: BinaryIO | None) -> dict[str, str]:
     """Re-lock each dir of the tree in tar, a disposable each, writing the locks into
-    worktree. Returns the dirs left as they were, each with why."""
+    worktree. Returns the dirs left as they were, each with why. `log` gets this side's
+    own lines, and `disposable_log` what the disposables print, if it is not None."""
     failed = {}
     for flake_dir in dirs:
         log.write(f"re-locking {flake_dir} in a disposable\n".encode())
         log.flush()
-        reason = lock_in_disposable(tar, flake_dir, worktree, log)
+        reason = lock_in_disposable(tar, flake_dir, worktree, disposable_log)
         if reason is not None:
             log.write(f"failed to re-lock {flake_dir}: {reason}\n".encode())
             log.flush()
@@ -388,7 +408,7 @@ def relock_tree_main():
 
     request = RelockRequest.model_validate_json(sys.stdin.buffer.read())
     _refuse_if_newer(request.version)
-    failed = relock_tree(args.tar, request.dirs, args.worktree, sys.stderr.buffer)
+    failed = relock_tree(args.tar, request.dirs, args.worktree, sys.stderr.buffer, sys.stderr.buffer)
     # Last, where someone the admin sends to this log looks first.
     relocked = [d for d in request.dirs if d not in failed]
     summary = ""
