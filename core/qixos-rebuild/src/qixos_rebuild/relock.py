@@ -21,7 +21,7 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path, PurePosixPath
-from typing import NamedTuple
+from typing import BinaryIO, NamedTuple
 
 from .config import LocalFlake, QixosConfig, VmConfigMixin, live_vault_flake
 from .errors import LocalFlakeError, RelockError
@@ -70,7 +70,7 @@ def family_lock_flake(inputs: dict[str, InlineInput]) -> str:
     return "{\n  inputs = {\n    " + "\n    ".join(lines) + "\n  };\n  outputs = _: { };\n}\n"
 
 
-def _relock_family(name: NubeName, inputs: dict[str, InlineInput], update: list[str] | None, qixos_config_dir: Path) -> Reason | None:
+def _relock_family(name: NubeName, inputs: dict[str, InlineInput], update: list[str] | None, qixos_config_dir: Path, disposable_log: BinaryIO | None) -> Reason | None:
     """Lock an inline family's url inputs in a disposable and write the lock beside the
     realm config. With `update`, only those inputs move. Returns None, or why no lock was
     written."""
@@ -83,7 +83,7 @@ def _relock_family(name: NubeName, inputs: dict[str, InlineInput], update: list[
             shutil.copyfile(lock, root / "flake.lock")
         archive = tar(root)
         try:
-            reason = lock_in_disposable(archive, ".", root, sys.stderr.buffer, update)
+            reason = lock_in_disposable(archive, ".", root, disposable_log, update)
         finally:
             os.unlink(archive)
         if reason is not None:
@@ -166,7 +166,11 @@ def plan(config: QixosConfig, qixos_config_dir: Path) -> Plan:
     return result
 
 
-def relock(config: QixosConfig, qixos_config_dir: Path, admin: str, inputs: list[str] | None = None):
+def relock(config: QixosConfig, qixos_config_dir: Path, admin: str, inputs: list[str] | None = None, print_from_disposable: bool = False):
+    # A disposable fetched from the network, and what it prints cannot be checked the way
+    # its lock can, so this admin does not read it unless asked to.
+    disposable_log = sys.stderr.buffer if print_from_disposable else None
+    hint = "" if print_from_disposable else ". To see what the disposable printed, relock with --print-from-disposable"
     jobs, local_jobs, skipped, families = plan(config, qixos_config_dir)
     if inputs:
         # The names are inputs of inline families, so only the locks of the families that
@@ -190,11 +194,11 @@ def relock(config: QixosConfig, qixos_config_dir: Path, admin: str, inputs: list
     for name, pinned in families.items():
         lock = FAMILY_LOCK.format(name=name)
         log.info("re-locking %s in a disposable", lock)
-        reason = _relock_family(name, pinned, [i for i in inputs if i in pinned] if inputs else None, qixos_config_dir)
+        reason = _relock_family(name, pinned, [i for i in inputs if i in pinned] if inputs else None, qixos_config_dir, disposable_log)
         if reason is None:
             relocked.append(lock)
         else:
-            failed.append(f"{lock}: {reason}")
+            failed.append(f"{lock}: {reason}{hint}")
 
     for root, request in local_requests.items():
         log.info("re-locking %s, a disposable per flake", root)
@@ -206,12 +210,12 @@ def relock(config: QixosConfig, qixos_config_dir: Path, admin: str, inputs: list
             failed.append(str(e))
             continue
         try:
-            not_relocked = relock_tree(archive, request.dirs, root, sys.stderr.buffer)
+            not_relocked = relock_tree(archive, request.dirs, root, sys.stderr.buffer, disposable_log)
         finally:
             os.unlink(archive)
         for flake_dir in request.dirs:
             if flake_dir in not_relocked:
-                failed.append(f"{flake_dir} in {root}: {not_relocked[flake_dir]}")
+                failed.append(f"{flake_dir} in {root}: {not_relocked[flake_dir]}{hint}")
             else:
                 relocked.append(f"{flake_dir} in {root}")
 

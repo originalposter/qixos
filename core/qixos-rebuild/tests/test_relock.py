@@ -11,6 +11,7 @@ admin holds the Admin API.
 """
 import json
 import subprocess
+import sys
 import tarfile
 
 from pathlib import Path, PurePosixPath
@@ -149,7 +150,7 @@ def test_local_flakes_are_grouped_by_the_tree_they_are_shipped_from(repo):
 def test_local_flakes_are_relocked_from_a_tar_of_their_tree(repo, monkeypatch):
     seen = {}
 
-    def fake_relock(tar, dirs, worktree, log):
+    def fake_relock(tar, dirs, worktree, log, disposable_log):
         with tarfile.open(tar) as archive:
             seen["names"] = names(archive)
         seen["dirs"], seen["worktree"], seen["tar"] = dirs, worktree, tar
@@ -217,7 +218,7 @@ def test_the_checkouts_own_git_config_runs_nothing(repo, tmp_path_factory):
 
 
 def test_a_local_flake_not_relocked_fails_the_relock(repo, monkeypatch):
-    monkeypatch.setattr(relock_module, "relock_tree", lambda tar, dirs, worktree, log: {"nubes/a": "it broke"})
+    monkeypatch.setattr(relock_module, "relock_tree", lambda tar, dirs, worktree, log, disposable_log: {"nubes/a": "it broke"})
 
     with pytest.raises(RelockError) as raised:
         relock(config(standalones={
@@ -344,7 +345,7 @@ def lock_disposable(monkeypatch):
     def fake(tar, flake_dir, worktree, log, inputs=None):
         with tarfile.open(tar) as archive:
             had = {PurePosixPath(m.name).name: archive.extractfile(m).read() for m in archive if m.isfile()}
-        calls.append({"dir": flake_dir, "had": had, "inputs": inputs})
+        calls.append({"dir": flake_dir, "had": had, "inputs": inputs, "log": log})
         (worktree / "flake.lock").write_text(f"lock {len(calls)}\n")
         return None
 
@@ -394,6 +395,19 @@ def test_relock_input_refuses_a_name_no_family_lock_pins(repo, lock_disposable):
     assert lock_disposable == []
 
 
+@pytest.mark.parametrize("asked", [False, True])
+def test_what_a_disposable_prints_is_shown_on_the_admin_only_when_asked(repo, lock_disposable, monkeypatch, asked):
+    shown = sys.stderr.buffer if asked else None
+    logs = []
+    monkeypatch.setattr(relock_module, "relock_tree", lambda tar, dirs, worktree, log, disposable_log: logs.append(disposable_log) or {})
+
+    relock(config(families={"c": inline_family()}, standalones={"s-a": local_nube("nubes/a")}),
+           repo / "realm", "admin", print_from_disposable=asked)
+
+    assert [call["log"] for call in lock_disposable] == [shown]
+    assert logs == [shown]
+
+
 def test_a_family_whose_lock_failed_keeps_the_lock_it_had(repo, monkeypatch):
     (repo / "realm/families").mkdir()
     (repo / "realm/families/c.lock").write_text("as it was\n")
@@ -403,6 +417,8 @@ def test_a_family_whose_lock_failed_keeps_the_lock_it_had(repo, monkeypatch):
         relock(config(families={"c": inline_family()}), repo / "realm", "admin")
 
     assert "families/c.lock" in str(raised.value) and "it broke" in str(raised.value)
+    # Nothing the disposable printed was shown, so the message says how to see it.
+    assert "--print-from-disposable" in str(raised.value)
     assert (repo / "realm/families/c.lock").read_text() == "as it was\n"
 
 

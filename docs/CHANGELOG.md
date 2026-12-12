@@ -54,6 +54,8 @@ nube configs in the realm config has the details.
   succeeds and builds from the template's own lock, so move `qixCore` there once with
   `switch --update`. A family cloned from an older base template needs the same.
 - `relock --input` needs the lock nube to run this release.
+- `relock` no longer prints what its disposables print, for localFlakes as well. Pass
+  `--print-from-disposable` to see it, for example when a relock fails.
 - A family with a lock goes back to the lock on the switch after a `switch --update`.
   Use `relock` to move its inputs.
 
@@ -91,8 +93,9 @@ from a `localFlake` or from a config vault's `refs/qixos/live` (qixos-community'
 Neither the admin nor the vault runs nix on an inner config: each flake goes to a
 disposable of its own over `qixos.LockFlakes`, which every nube now has, and the lock it
 sends back is checked and written into the admin's checkout or the vault's worktree. The
-disposable's output is printed for a localFlake, and kept in the vault's
-`~/.local/state/qixos/relock-<repo>.log` for a vault, which ends saying which flakes were
+admin does not show what a disposable prints unless you pass
+`relock --print-from-disposable`. A vault keeps it in
+`~/.local/state/qixos/relock-<repo>.log`, which ends saying which flakes were
 re-locked and which were not, and why. Every other nube is listed with the reason it was
 left alone: a flake on a forge, or one on a branch, tag or rev. Only each nube's own
 `flake.lock` moves: a flake it reaches by a relative `path:` input keeps its own pins.

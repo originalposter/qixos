@@ -61,7 +61,7 @@ class FakeDisposable:
         self.args = None
 
     def __call__(self, args, **kwargs):
-        self.args = args
+        self.args, self.kwargs = args, kwargs
         return self
 
     def wait(self, timeout=None):
@@ -94,6 +94,17 @@ def test_the_lock_lands_in_the_dir_it_was_asked_for(tree, tar, disposable):
     assert "--filter-escape-chars-stderr" in fake.args
     assert json.loads(fake.stdin.kept.split(b"\n", 1)[0]) == {"version": 0, "dir": "b/c"}
     assert b"nix says hello" in log.getvalue()
+
+
+def test_what_a_disposable_prints_is_not_read_when_no_log_is_given(tree, tar, disposable):
+    # The admin's default. The disposable fetched from the network, and what it prints
+    # cannot be checked the way its lock can.
+    fake = disposable(LOCK)
+
+    assert lock_in_disposable(tar, "b/c", tree, None) is None
+
+    assert fake.kwargs["stderr"] == subprocess.DEVNULL
+    assert (tree / "b/c/flake.lock").read_bytes() == LOCK
 
 
 def test_a_dir_changed_since_the_tar_keeps_its_change(tree, tar, disposable):

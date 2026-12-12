@@ -41,7 +41,7 @@ def cmd_switch(args, app):
 
 def cmd_relock(args, app):
     log.info("relock")
-    relock(eval_config(args.flake), _flake_argument_to_qixos_config_dir(args.flake), app.local_name, args.input)
+    relock(eval_config(args.flake), _flake_argument_to_qixos_config_dir(args.flake), app.local_name, args.input, args.print_from_disposable)
 
 
 def cmd_diff(args, app):
@@ -153,6 +153,11 @@ def main():
         "--input",
         action="append",
         help="Update only this input of the inline families that have it. Can be given more than once"
+    )
+    p_relock.add_argument(
+        "--print-from-disposable",
+        action="store_true",
+        help="Show what the disposables print while they lock. It is text from qubes that fetched from the network"
     )
     p_relock.set_defaults(func=cmd_relock)
 
