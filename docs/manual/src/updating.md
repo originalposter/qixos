@@ -1,10 +1,16 @@
 # Updating
 
-A nube changes only when its locks do. The software in a template family comes from the
-nixpkgs revision in the template's `flake.lock`, and the family's AppVMs follow the
-template's `nixpkgs` and `qixCore`. Every other input, such as a repo of shared modules, is
-pinned in each nube config's own `flake.lock`. Updating means moving those locks and then
+A nube changes only when its locks do. Updating means moving those locks and then
 switching.
+
+A family [written in the realm config](inline-nube-configs.md) has one lock for all its
+`inputs`, and [Locking a family's inputs](inline-nube-configs.md#locking-a-familys-inputs)
+says how to make it and move it. The `relock` below does that too.
+
+For a family built from flakes, the software comes from the nixpkgs revision in the
+template's `flake.lock`, and the family's AppVMs follow the template's `nixpkgs` and
+`qixCore`. Every other input, such as a repo of shared modules, is pinned in each nube
+config's own `flake.lock`. The rest of this page is about those.
 
 ## Re-locking local and vault configs
 
@@ -60,8 +66,8 @@ Then `qixos-rebuild --flake .#mine switch --update` fetches the new revision and
 ## QixOS core
 
 `qixCore` is an input like any other, so a template family moves to a new QixOS core when
-its template's lock does. For a pin like `?ref=refs/tags/v0.2.0`, change the tag first,
-then relock or update as above.
+its lock does. For a pin like `?ref=refs/tags/v0.2.0`, change the tag first, then relock
+or update as above.
 
 A template runs the `qixos.Switch` its last switch installed. When the new core changes the
 switch itself, the first switch installs it and builds the AppVMs with the old one, so

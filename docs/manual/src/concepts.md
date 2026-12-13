@@ -46,12 +46,14 @@ A **realm config** with one template family:
       baseTemplate = "qixos-admin-base-template";
 
       nubeFamilies.basic = {
+        inputs = {
+          nixpkgs = "nixpkgs/nixos-26.11";
+          qixCore = "git+https://github.com/originalposter/qixos?ref=unstable";
+        };
+
         template = {
           properties.label = "black";
-          localFlake = {
-            path = "./templates/basic";
-            output = "qixosTemplateConfigurations.default";
-          };
+          nube = i: { modules = [ ]; };
         };
 
         appVms.browser = {
@@ -59,9 +61,12 @@ A **realm config** with one template family:
             label = "red";
             netvm = "sys-firewall";
           };
-          remoteFlake = {
-            url = "git+https://github.com/originalposter/qixos-community?dir=users/op/nubes/appvms/browser";
-            output = "qixosAppConfigurations.default";
+          nube = i: {
+            modules = [
+              ({ pkgs, ... }: {
+                environment.systemPackages = [ pkgs.brave ];
+              })
+            ];
           };
         };
       };
@@ -70,43 +75,22 @@ A **realm config** with one template family:
 }
 ```
 
-This `flake.nix` sits at the root of a git repo, with the template's nube config in
-`templates/basic`. `localFlake` paths are relative to the root of the repo.
-
 `managementTag` and `baseTemplate` name the admin's tag and the template new templates are
 cloned from. You set them once.
 
-The nube config for `browser`, cut down to one package:
+Each nube's `nube` is its nube config, here cut down to one package for `browser` and to
+nothing for the template. It is a function that takes the family's `inputs` and returns
+NixOS modules. The `inputs` are what the family's nubes are built from. Every family names
+`nixpkgs` and `qixCore`, and the whole family runs those two versions. A repo of shared
+modules, such as qixos-community, is one more input. The admin never calls a `nube`. It
+sends the realm config to the template, and the template does.
+[Nube configs in the realm config](inline-nube-configs.md) has the details.
 
-```nix
-{
-  inputs.qixCore.url = "git+https://github.com/originalposter/qixos?ref=refs/tags/v0.2.0";
-
-  outputs = { qixCore, ... }: {
-    qixosAppConfigurations.default = qixCore.lib.mkNubeApp {
-      modules = [
-        ({ pkgs, ... }: {
-          environment.systemPackages = [ pkgs.brave ];
-        })
-      ];
-    };
-  };
-}
-```
-
-The template's looks the same, except that it also has a `nixpkgs` input. When the template
-builds an AppVM it overrides the AppVM's `nixpkgs` and `qixCore` inputs to follow its own,
-so the whole family runs the template's versions of both, whatever the AppVM's flake pins.
-This only works for inputs named exactly `nixpkgs` and `qixCore`. An AppVM that names them
-anything else keeps its own pin, and Nix only prints a warning.
-
-The template's nube config:
-
-```nix
-qixosTemplateConfigurations.default = qixCore.lib.mkNubeTemplate { inherit nixpkgs; } {
-  modules = [ ];
-};
-```
+A nube config can also be a flake of its own, which the realm config points at in place of
+`nube`. [Flakes](#flakes) below shows that form. Write your nube configs in the realm
+config unless you have a reason not to: it is one file, and one set of versions for the
+family. A flake of its own is for a nube config that someone publishes as a flake, or one
+you want to build outside QixOS. A family uses one form or the other, not both.
 
 ## Template families
 
@@ -139,8 +123,19 @@ inputs, such as nixpkgs or a repo of shared modules, and its outputs, here nube 
 Next to it, `flake.lock` pins each input to an exact revision, so a flake with the same lock
 builds the same thing wherever you build it.
 
-Your realm config is a flake, and so is each nube config. The realm config points at a nube
-config in one of two ways.
+Your realm config is a flake, and a family's `inputs` are flake inputs. A nube config can
+be a flake as well, in place of a `nube` in the realm config. The realm config points at
+such a flake in one of two ways.
+
+```nix
+appVms.browser = {
+  properties.label = "red";
+  remoteFlake = {
+    url = "git+https://github.com/originalposter/qixos-community?dir=users/op/nubes/appvms/browser";
+    output = "qixosAppConfigurations.default";
+  };
+};
+```
 
 A `remoteFlake` gives a
 [flake URL](https://nix.dev/manual/nix/stable/command-ref/new-cli/nix3-flake.html#flake-references),
@@ -149,7 +144,8 @@ usually a git repo on a forge such as GitHub, with `?dir=` for a flake in a subd
 is in it. This is how you use a config from qixos-community or anyone else's repo, and how
 you share your own.
 
-A `localFlake` gives a directory on the admin. `qixos-rebuild` copies the whole git repo
+A `localFlake` gives a directory on the admin, as a `path` relative to the root of the git
+repo the realm config is in. `qixos-rebuild` copies the whole git repo
 that directory is in to the template on every switch, so you can edit a nube config on the
 admin and switch without pushing it anywhere. As with any flake in a git repo, Nix only
 sees the files git tracks, so `git add` a new file before you switch.
@@ -158,7 +154,39 @@ A [config vault](config-vaults.md) sits between the two: a nube that serves git 
 your templates over qrexec, so your configs stay on your machine without living in the
 admin. To the realm config it is a `remoteFlake` like any other.
 
+The `browser` nube config from above, as a flake of its own:
+
+```nix
+{
+  inputs.qixCore.url = "git+https://github.com/originalposter/qixos?ref=refs/tags/v0.2.0";
+
+  outputs = { qixCore, ... }: {
+    qixosAppConfigurations.default = qixCore.lib.mkNubeApp {
+      modules = [
+        ({ pkgs, ... }: {
+          environment.systemPackages = [ pkgs.brave ];
+        })
+      ];
+    };
+  };
+}
+```
+
+A template's looks the same, except that it also has a `nixpkgs` input. When the template
+builds an AppVM it overrides the AppVM's `nixpkgs` and `qixCore` inputs to follow its own,
+so the whole family runs the template's versions of both, whatever the AppVM's flake pins.
+This only works for inputs named exactly `nixpkgs` and `qixCore`. An AppVM that names them
+anything else keeps its own pin, and Nix only prints a warning.
+
+The template's nube config:
+
+```nix
+qixosTemplateConfigurations.default = qixCore.lib.mkNubeTemplate { inherit nixpkgs; } {
+  modules = [ ];
+};
+```
+
 The lock is also how updates work. A Qubes template gets new software when you run its
-package manager. The software in a template family comes from the nixpkgs revision in the
-template's `flake.lock`, and it changes when you update that lock and rebuild, not
-otherwise. [Everyday tasks](everyday-tasks.md) shows how.
+package manager. The software in a template family comes from the nixpkgs revision the
+family is locked to, and it changes when you move that lock and rebuild, not otherwise.
+[Updating](updating.md) shows how.

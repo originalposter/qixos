@@ -6,39 +6,15 @@ an AppVM called `browser` with Brave in it, from a nube config you write yoursel
 
 Everything below runs in `qixos-admin` unless it says dom0.
 
-## A repo for your configs
+## A repo for your realm config
 
-`localFlake` copies a whole git repo to the template, so your realm config and your own
-nube configs go in one repo:
+`qixos-rebuild` sends the git repo your realm config is in to the template, so it goes in
+a repo of its own:
 
 ```
-mkdir -p ~/realm/browser
+mkdir ~/realm
 cd ~/realm
 git init
-```
-
-Keeping nube configs in the admin is the quickest way to start. Once you are past this
-page, we recommend moving them to a [config vault](config-vaults.md), a nube that holds
-them so you don't edit them inside the qube that controls your realm.
-
-## The nube config
-
-`~/realm/browser/flake.nix`:
-
-```nix
-{
-  inputs.qixCore.url = "git+https://github.com/originalposter/qixos?ref=refs/tags/v0.2.0";
-
-  outputs = { qixCore, ... }: {
-    qixosAppConfigurations.default = qixCore.lib.mkNubeApp {
-      modules = [
-        ({ pkgs, ... }: {
-          environment.systemPackages = [ pkgs.brave ];
-        })
-      ];
-    };
-  };
-}
 ```
 
 ## The realm config
@@ -53,12 +29,15 @@ them so you don't edit them inside the qube that controls your realm.
       baseTemplate = "qixos-admin-base-template";
 
       nubeFamilies.basic = {
+        inputs = {
+          nixpkgs = "nixpkgs/nixos-26.11";
+          qixCore = "git+https://github.com/originalposter/qixos?ref=unstable";
+          community = "git+https://github.com/originalposter/qixos-community?ref=unstable&dir=users/op";
+        };
+
         template = {
           properties.label = "black";
-          remoteFlake = {
-            url = "git+https://github.com/originalposter/qixos-community?ref=refs/tags/v0.2.0&dir=users/op/nubes/templates/basic";
-            output = "qixosTemplateConfigurations.default";
-          };
+          nube = i: { modules = [ i.community.nixosModules.modules.profiles.basic-template ]; };
         };
 
         appVms.browser = {
@@ -66,9 +45,12 @@ them so you don't edit them inside the qube that controls your realm.
             label = "red";
             netvm = "sys-firewall";
           };
-          localFlake = {
-            path = "./browser";
-            output = "qixosAppConfigurations.default";
+          nube = i: {
+            modules = [
+              ({ pkgs, ... }: {
+                environment.systemPackages = [ pkgs.brave ];
+              })
+            ];
           };
         };
       };
@@ -81,9 +63,14 @@ The key under `nubeFamilies` names the template, so this makes a template called
 an AppVM called `browser`. Qube names are global, so if you already have a qube with either
 name, pick another.
 
+`inputs` are the flakes the family is built from: nixpkgs, QixOS core, and qixos-community
+for its modules. Each `nube` is that nube's config, a function that gets the inputs as `i`
+and returns NixOS modules. The template takes a ready-made module from qixos-community, and
+`browser` has one written in place.
+
 ## Applying it
 
-Nix only sees files git tracks, so add them first:
+Nix only sees files git tracks, so add it first:
 
 ```
 git add .

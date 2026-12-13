@@ -12,15 +12,17 @@ Git only shows Nix the files it tracks, so `git add` any new file before running
 
 ## Changing a nube
 
-Edit its nube config, then switch its template:
+Edit its `nube` in the realm config, then switch its template:
 
 ```
-qixos-rebuild --flake .#mine switch --update
+qixos-rebuild --flake .#mine switch
 ```
 
-`--update` makes the template take your edited copy instead of the one it locked last
-time. The template rebuilds, builds its AppVMs, and shuts down. Restart the AppVM and it
-boots into its new system.
+The template rebuilds, builds its AppVMs, and shuts down. Restart the AppVM and it boots
+into its new system.
+
+For a nube config in a flake of its own, edit the flake and switch with `--update`, which
+makes the template take your edited copy instead of the one it locked last time.
 
 ## Changing QubesOS properties
 
