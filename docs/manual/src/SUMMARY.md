@@ -16,10 +16,8 @@
 
 - [Security model](security-model.md)
   - [The qrexec policy]()
-- [The realm config]()
+- [The realm config](realm-config.md)
 - [Nube configs in the realm config](inline-nube-configs.md)
-- [QubesOS properties]()
-- [Disk sizes]()
 - [Local and remote flakes]()
 - [Removing nubes]()
 - [Standalone nubes]()
@@ -32,7 +30,7 @@
 # Patterns
 
 - [Backups](backups.md)
-- [Split SSH]()
+- [Split SSH](split-ssh.md)
 - [Config vaults](config-vaults.md)
 - [Test realms]()
 - [LLM agents]()

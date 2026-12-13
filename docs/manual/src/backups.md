@@ -28,7 +28,7 @@ compromised nube holds the key to its own backups only.
 The repo nube's nube config imports the repo module and turns it on:
 
 ```nix
-opQixCommunity.nixosModules.modules.backup.repo
+opQixCommunity.nixosModules.modules.features.backup.repo
 { qixosBackupRepo.enable = true; }
 ```
 
@@ -43,7 +43,7 @@ This admits every nube in the realm. To narrow it, name the nubes that back up i
 Each nube that backs up imports the client and names the repo nube:
 
 ```nix
-opQixCommunity.nixosModules.modules.backup.client
+opQixCommunity.nixosModules.modules.features.backup.client
 { qixosBackup = { enable = true; repoNube = "backup-repo"; automatic = true; }; }
 ```
 
@@ -53,10 +53,10 @@ backed up from the default of all of `/rw`, and `exclude` adds restic exclude pa
 Caches are left out already: `~/.cache`, `node_modules`, and any directory with a
 `CACHEDIR.TAG`.
 
-The password nube needs `qixos-backup-key`, which the `password` blueprint brings:
+The password nube needs `qixos-backup-key`, which the `password` profile brings:
 
 ```nix
-opQixCommunity.nixosModules.modules.blueprints.password
+opQixCommunity.nixosModules.modules.profiles.password
 ```
 
 ## Giving a nube its password
