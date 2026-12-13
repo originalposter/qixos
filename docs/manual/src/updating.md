@@ -66,7 +66,7 @@ Then `qixos-rebuild --flake .#mine switch --update` fetches the new revision and
 ## QixOS core
 
 `qixCore` is an input like any other, so a template family moves to a new QixOS core when
-its lock does. For a pin like `?ref=refs/tags/v0.2.0`, change the tag first, then relock
+its lock does. For a pin to a tag, `?ref=refs/tags/<tag>`, change the tag first, then relock
 or update as above.
 
 A template runs the `qixos.Switch` its last switch installed. When the new core changes the

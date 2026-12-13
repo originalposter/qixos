@@ -158,7 +158,7 @@ The `browser` nube config from above, as a flake of its own:
 
 ```nix
 {
-  inputs.qixCore.url = "git+https://github.com/originalposter/qixos?ref=refs/tags/v0.2.0";
+  inputs.qixCore.url = "git+https://github.com/originalposter/qixos?ref=unstable";
 
   outputs = { qixCore, ... }: {
     qixosAppConfigurations.default = qixCore.lib.mkNubeApp {
