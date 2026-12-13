@@ -10,13 +10,16 @@ qixosConfigurations.mine = {
   baseTemplate = "qixos-admin-base-template";
 
   nubeFamilies.basic = {
+    inputs = {
+      nixpkgs = "nixpkgs/nixos-26.11";
+      qixCore = "git+https://github.com/originalposter/qixos?ref=unstable";
+      community = "git+https://github.com/originalposter/qixos-community?ref=unstable&dir=users/op";
+    };
+
     template = {
       properties.label = "black";
       volumes.root = "40 GiB";
-      localFlake = {
-        path = "./templates/basic";
-        output = "qixosTemplateConfigurations.default";
-      };
+      nube = i: { modules = [ i.community.nixosModules.modules.profiles.basic-template ]; };
     };
 
     appVms.dev = {
@@ -28,19 +31,19 @@ qixosConfigurations.mine = {
         maxmem = 8000;
       };
       volumes.private = "20 GiB";
-      remoteFlake = {
-        url = "git+https://github.com/originalposter/qixos-community?dir=users/op/nubes/appvms/dev-nube";
-        output = "qixosAppConfigurations.default";
+      nube = i: {
+        modules = [ ({ pkgs, ... }: { environment.systemPackages = [ pkgs.git ]; }) ];
       };
     };
   };
 
   standaloneNubes.builder = {
-    properties.label = "gray";
-    localFlake = {
-      path = "./standalones/builder";
-      output = "qixosStandaloneConfigurations.default";
+    inputs = {
+      nixpkgs = "nixpkgs/nixos-26.11";
+      qixCore = "git+https://github.com/originalposter/qixos?ref=unstable";
     };
+    properties.label = "gray";
+    nube = i: { modules = [ ]; };
   };
 };
 ```
@@ -51,14 +54,21 @@ qixosConfigurations.mine = {
 |-------------------|-----------------------|---------|
 | `managementTag`   | tag name              | Required. The Qubes tag the admin's qubes carry. `apply` manages the qubes with this tag and no others. |
 | `baseTemplate`    | qube name             | Required. The template every new template and standalone is cloned from. |
-| `nubeFamilies`    | template families     | One entry per template family. The entry's name is the name of its template. `nubeClusters` is the old name and still works. |
-| `standaloneNubes` | nubes                 | One entry per standalone, named after it. |
+| `nubeFamilies`    | [template families](#a-template-family) | One entry per template family. The entry's name is the name of its template. `nubeClusters` is the old name and still works. |
+| `standaloneNubes` | [nubes](#a-nube)      | One entry per standalone, named after it. |
 
-A template family has two required options: `template`, which is a nube, and `appVms`,
-which holds one nube per AppVM, named after it. `appVms = { }` is a family with only its
-template. A family whose nube configs are
-[written in the realm config](inline-nube-configs.md) also has `inputs`, the flake inputs
-its nubes are built with.
+## A template family
+
+| Option     | Value          | Meaning |
+|------------|----------------|---------|
+| `template` | a nube         | Required. The family's template. |
+| `appVms`   | nubes          | Required. One entry per AppVM, named after it. `appVms = { }` is a family with only its template. |
+| `inputs`   | flake inputs   | The flakes the family's nubes are built from. It must name `nixpkgs` and `qixCore`. |
+
+An input is a url, written as a string or as `{ url = "..."; }`, or a directory on the
+admin, written as `{ path = "./my-modules"; }`. Add `flake = false` for one that is not a
+flake. [Nube configs in the realm config](inline-nube-configs.md) explains inputs and how
+to lock them.
 
 ## A nube
 
@@ -69,25 +79,42 @@ the table.
 |-------------------|-----------------------------|---------|
 | `properties`      | see [below](#qubesos-properties) | Required, since `label` is. The qube's QubesOS properties. |
 | `volumes`         | see [below](#disk-sizes)    | Its disk sizes. |
-| `remoteFlake`     | `url`, `output`             | The nube config, as a flake url the template fetches, and the output in it to build. |
-| `localFlake`      | `path`, `output`, `copyDir` | The nube config, as a directory on the admin that `apply` ships to the template. |
-| `nube`            | function                    | The nube config, [written in the realm config](inline-nube-configs.md). |
+| `nube`            | function                    | The nube config: a function that takes the family's inputs and returns its NixOS modules. |
 | `deleteOnRemoval` | bool, default `false`       | Whether `apply` deletes the qube once its entry is gone from the realm config. |
 
-A nube has exactly one of `remoteFlake`, `localFlake` and `nube`, and a family's nubes all
-use `nube` or none of them do. With `nube`, a standalone takes `inputs` like a family, and
-a template can take `usesInputs`, the
-[inputs it needs before it switches](inline-nube-configs.md#inputs-the-template-can-only-fetch-after-it-switches).
+A standalone has no family, so it takes `inputs` itself. A template can take `usesInputs`,
+the [inputs it needs before it switches](inline-nube-configs.md#inputs-the-template-can-only-fetch-after-it-switches).
+
+Without `deleteOnRemoval`, a qube whose entry you delete is left as it is, and you remove it
+from dom0 with `qvm-remove`. With it, the next `apply` deletes the qube and everything on
+it. `apply` goes by the value the entry had when it was last applied.
+
+## Nube configs in flakes of their own
+
+A family can instead build each nube from a flake of its own. Its nubes then have one of
+these two options in place of `nube`, and the family has no `inputs`. A family's nubes all
+use `nube` or none of them do.
+
+| Option        | Value                       | Meaning |
+|---------------|-----------------------------|---------|
+| `remoteFlake` | `url`, `output`             | A flake url the template fetches, and the output in it to build. |
+| `localFlake`  | `path`, `output`, `copyDir` | A directory on the admin that `apply` ships to the template, and the output in it to build. |
+
+```nix
+appVms.browser = {
+  properties.label = "red";
+  remoteFlake = {
+    url = "git+https://github.com/originalposter/qixos-community?ref=unstable&dir=users/op/nubes/appvms/browser";
+    output = "qixosAppConfigurations.default";
+  };
+};
+```
 
 A `localFlake`'s `path` is relative to the root of the git repo the realm config is in, and
 that repo is what gets shipped: its files as they are on disk, uncommitted ones included,
 without what `.gitignore` names. An absolute `path` ships the repo that path is in instead.
 `copyDir` is for a directory that is not in a git repo. It is an absolute path, all of it is
 shipped, and `path` is then relative to it.
-
-Without `deleteOnRemoval`, a qube whose entry you delete is left as it is, and you remove it
-from dom0 with `qvm-remove`. With it, the next `apply` deletes the qube and everything on
-it. `apply` goes by the value the entry had when it was last applied.
 
 ## QubesOS properties
 
