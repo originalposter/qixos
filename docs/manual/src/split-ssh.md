@@ -21,7 +21,8 @@ to use the key.
 
 ## Setting it up
 
-Add the vault to your realm config, with no network:
+Add the vault to a family in your realm config, with no network. The family needs
+qixos-community among its [`inputs`](inline-nube-configs.md), here as `community`:
 
 ```nix
 appVms.split-ssh = {
@@ -29,19 +30,13 @@ appVms.split-ssh = {
     label = "purple";
     netvm = "none";
   };
-  remoteFlake = {
-    url = "git+https://github.com/originalposter/qixos-community?ref=unstable&dir=users/op/nubes/appvms/split-ssh-nube";
-    output = "qixosAppConfigurations.default";
+  nube = i: {
+    modules = [
+      i.community.nixosModules.modules.features.qubes-split-ssh.server
+      { qubesSplitSshServer.enable = true; }
+    ];
   };
 };
-```
-
-That nube config turns on the server module, and also [backs the vault up](backups.md) to
-a nube called `backup-repo-nube`. Your own can turn on the server module alone:
-
-```nix
-opQixCommunity.nixosModules.modules.features.qubes-split-ssh.server
-{ qubesSplitSshServer.enable = true; }
 ```
 
 In the vault, make a key in `~/.ssh/keys`:
@@ -58,8 +53,12 @@ the public key to give the server or forge.
 Each client turns on the client module and names its vault:
 
 ```nix
-opQixCommunity.nixosModules.modules.features.qubes-split-ssh.client
-{ qubesSplitSsh = { enable = true; vault = "split-ssh"; }; }
+nube = i: {
+  modules = [
+    i.community.nixosModules.modules.features.qubes-split-ssh.client
+    { qubesSplitSsh = { enable = true; vault = "split-ssh"; }; }
+  ];
+};
 ```
 
 Then allow the calls in dom0, in a file under `/etc/qubes/policy.d/`, one line per client:
