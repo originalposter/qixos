@@ -1,8 +1,8 @@
 # What QixOS is
 
 [QixOS] is a combination of [QubesOS] and [NixOS]. It is [installed] as an isolated
-sub-system of Qubes. QixOS is constituted by a set of VM clusters called [realms], each
-cluster is a collection of NixOS VMs called [nubes]. Each realm has exactly 1
+sub-system of Qubes. QixOS is constituted by a set of [realms], each
+realm is a collection of NixOS VMs called [nubes]. Each realm has exactly 1
 [`qixos-admin`][qixos-admin] nube. The `qixos-admin` creates and manages nubes
 within its realm. The realm boundary is enforced by the [qrexec policy], this
 makes sure the `qixos-admin` can only manage nubes that it creates.
@@ -10,8 +10,9 @@ makes sure the `qixos-admin` can only manage nubes that it creates.
 The `qixos-admin` uses a command called [`qixos-rebuild`][qixos-rebuild] to declaratively
 specify what the realm will look like. The `qixos-rebuild` command takes in a [flake]
 describing a [realm config]. The realm config declares what nubes should be provisioned,
-what their QubesOS properties are and what their [nube config] should be. The [nube config] is
-a flake that declares what NixOS configuration should be applied inside of a nube.
+what their QubesOS properties are and what their [nube config] should be. The [nube config]
+declares what NixOS configuration should be applied inside of a nube. It is written in the
+realm config or in a flake of its own.
 
 [TemplateVMs] in QixOS serve the function of building each [AppVM child's][AppVMs] nube
 configuration and storing these config builds and their dependencies in the template's
@@ -19,8 +20,8 @@ configuration and storing these config builds and their dependencies in the temp
 root filesystem or services of their child app nubes. Each app nube's file system
 configuration is described entirely by its nube config.
 
-The realm config should live inside of the `qixos-admin` but each nube config can live
-either [remotely in a git repo], [locally in the admin] or locally in a separate nube called
+The realm config should live inside of the `qixos-admin`. A nube config that is a flake of
+its own can live either [remotely in a git repo], [locally in the admin] or locally in a separate nube called
 a [config vault].
 
 QixOS aims to be highly modular, configurable and extensible. It encourages users to build
