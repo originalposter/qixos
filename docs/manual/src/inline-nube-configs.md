@@ -22,7 +22,6 @@ nubeFamilies.general = {
       modules = [
         i.community.nixosModules.modules.profiles.basic-template
         "${i.notes}/dev.nix"
-        { time.timeZone = "Europe/Stockholm"; }
       ];
     };
   };
