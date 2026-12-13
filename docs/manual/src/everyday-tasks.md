@@ -31,6 +31,8 @@ since nothing inside a nube changed:
 qixos-rebuild --flake .#mine apply --no-switch
 ```
 
+[The realm config](realm-config.md) lists what you can set.
+
 ## Adding a nube
 
 Add an `appVms` entry under the template family it belongs to, or a new entry under
