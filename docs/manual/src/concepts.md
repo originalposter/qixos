@@ -45,7 +45,7 @@ A **realm config** with one template family:
       managementTag = "created-by-qixos-admin";
       baseTemplate = "qixos-admin-base-template";
 
-      nubeClusters.basic = {
+      nubeFamilies.basic = {
         template = {
           properties.label = "black";
           localFlake = {

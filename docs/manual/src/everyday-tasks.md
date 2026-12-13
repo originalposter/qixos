@@ -34,7 +34,7 @@ qixos-rebuild --flake .#mine apply --no-switch
 ## Adding a nube
 
 Add an `appVms` entry under the template family it belongs to, or a new entry under
-`nubeClusters` for a new family, then `apply`. `apply` creates the new qubes before it
+`nubeFamilies` for a new family, then `apply`. `apply` creates the new qubes before it
 switches, so the template builds the new AppVM in the same run.
 
 ## Removing a nube

@@ -52,7 +52,7 @@ them so you don't edit them inside the qube that controls your realm.
       managementTag = "created-by-qixos-admin";
       baseTemplate = "qixos-admin-base-template";
 
-      nubeClusters.basic = {
+      nubeFamilies.basic = {
         template = {
           properties.label = "black";
           remoteFlake = {
@@ -77,7 +77,7 @@ them so you don't edit them inside the qube that controls your realm.
 }
 ```
 
-The key under `nubeClusters` names the template, so this makes a template called `basic` and
+The key under `nubeFamilies` names the template, so this makes a template called `basic` and
 an AppVM called `browser`. Qube names are global, so if you already have a qube with either
 name, pick another.
 

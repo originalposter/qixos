@@ -1,8 +1,8 @@
 # What QixOS is
 
 [QixOS] is a combination of [QubesOS] and [NixOS]. It is [installed] as an isolated
-sub-system of Qubes. QixOS is constituted by a set of VM clusters called [realms], each
-cluster is a collection of NixOS VMs called [nubes]. Each realm has exactly 1
+sub-system of Qubes. QixOS is constituted by a set of [realms], each
+realm is a collection of NixOS VMs called [nubes]. Each realm has exactly 1
 [`qixos-admin`][qixos-admin] nube. The `qixos-admin` creates and manages nubes
 within its realm. The realm boundary is enforced by the [qrexec policy], this
 makes sure the `qixos-admin` can only manage nubes that it creates.

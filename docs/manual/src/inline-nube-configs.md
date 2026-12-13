@@ -14,13 +14,13 @@ nubeFamilies.general = {
   };
   template = {
     properties.label = "black";
-    nube = i: { modules = [ i.community.nixosModules.modules.blueprints.basic-template ]; };
+    nube = i: { modules = [ i.community.nixosModules.modules.profiles.basic-template ]; };
   };
   appVms.dev-nube = {
     properties.label = "orange";
     nube = i: {
       modules = [
-        i.community.nixosModules.modules.blueprints.dev-nube
+        i.community.nixosModules.modules.profiles.basic-template
         "${i.notes}/dev.nix"
         { time.timeZone = "Europe/Stockholm"; }
       ];

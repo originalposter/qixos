@@ -56,8 +56,8 @@ appVms.config-vault = {
 };
 ```
 
-The vault's nube config imports the `config-vault` blueprint. Your own can do the same with
-`opQixCommunity.nixosModules.modules.blueprints.config-vault`.
+The vault's nube config imports the `config-vault` feature. Your own can do the same with
+`opQixCommunity.nixosModules.modules.features.config-vault`.
 
 The vault makes no repositories itself. In the vault, make one with a worktree to edit in,
 or a bare one if nobody edits there:
