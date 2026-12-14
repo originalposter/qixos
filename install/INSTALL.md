@@ -216,7 +216,8 @@ qvm-remove temporary-qixos-nix-install
 QixOS lets you create multiple admin VMs and each controls its own set of nubes (nix qubes).
 The installation from step 1 to 6 is general and can be re-used.
 The remaining steps are for installing a specific admin VM. In the following tutorial we call it `qixos-admin`.
-However you can call it whatever you want, in that case whenever you see `qixos-admin` and `qixos-admin-seed-template` replace it with whatever name you chose.
+However you can call it whatever you want.
+Its seed template and nix-dvm take their names from it, as `<admin>-seed-template` and `<admin>-nix-dvm`, so wherever you see `qixos-admin`, also inside `qixos-admin-seed-template` and `qixos-admin-nix-dvm`, put the name you chose.
 
 If you want to create multiple admins just repeat steps 7 and onwards but for different admin names.
 
@@ -341,6 +342,10 @@ admin.vm.List + qixos-admin @tag:created-by-qixos-admin allow target=dom0
 
 # Allow access to internal qixos.Switch API to manage nix qubes
 qixos.Switch * qixos-admin @tag:created-by-qixos-admin allow user=root
+
+# Allow qixos-rebuild relock to lock flakes in disposables of qixos-admin-nix-dvm, which qixos-rebuild
+# apply creates. These disposables have a network, so this lets only the admin start them.
+qixos.LockFlakes * qixos-admin @dispvm allow target=@dispvm:qixos-admin-nix-dvm
 ```
 
 ### Step 13

@@ -15,7 +15,8 @@ What the install does:
    realm is cloned from, and builds a config from qixos-community on it.
 4. Creates `qixos-admin` as a standalone from the seed template, running the admin's nube
    config from qixos-community.
-5. Adds the admin's permanent qrexec policy, and tags the admin and the seed template with
+5. Adds the admin's permanent qrexec policy, which also lets the admin start disposables of
+   `qixos-admin-nix-dvm` for `relock`, and tags the admin and the seed template with
    `created-by-qixos-admin`.
 
 Steps 1 and 2 happen once per machine. Steps 3 to 5 make one realm; for another realm you

@@ -133,11 +133,11 @@ For a nube built from a `localFlake`, or from a config vault's `refs/qixos/live`
 
 Each flake is locked in a disposable of its own, and the new `flake.lock` is written into your checkout or into the vault's worktree, uncommitted. Nothing is built. Nubes built from anywhere else, a forge or a branch, tag or rev in a vault, are left anone and listed with the reason for why. Update their `flake.lock` where it lives, or switch to a local version of the nube config.
 
-Relocking needs a lock nube, the disposable template each flake is locked in: a nube with a netvm and `templateForDispvms = true`, in a cluster you trust with every flake it locks. It also needs these lines in dom0, in `/etc/qubes/policy.d/55-<admin>.policy`, the first for localFlakes and the other two for a config vault:
+Each flake is locked in a disposable of `<admin>-nix-dvm`, which `apply` creates. Relocking needs these lines in dom0, in `/etc/qubes/policy.d/55-<admin>.policy`, the first for localFlakes and the other two for a config vault. The install writes the first. An install from before v0.3.0 also has to give `seedTemplate` a config, since the nix-dvm runs the seed template's system.
 
-    qixos.LockFlakes        * <admin> @dispvm   allow target=@dispvm:<lock nube>
+    qixos.LockFlakes        * <admin> @dispvm   allow target=@dispvm:<admin>-nix-dvm
     qixos.RelockConfigVault * <admin> <vault>   allow
-    qixos.LockFlakes        * <vault> @dispvm   allow target=@dispvm:<lock nube>
+    qixos.LockFlakes        * <vault> @dispvm   allow target=@dispvm:<admin>-nix-dvm
 
 Once the `flake.lock` has been updated you pass the `--update` flag to `qixos-rebuild` for either `apply` or `switch`.
 This will update the generated `/var/qixos/template-flake/flake.lock` and `/var/qixos/appvm-flakes/<name>/flake.lock` to point at your updated flake.

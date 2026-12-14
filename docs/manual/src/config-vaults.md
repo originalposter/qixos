@@ -78,11 +78,10 @@ instead. For `qixos-rebuild relock`, add:
 
 ```
 qixos.RelockConfigVault * qixos-admin  config-vault allow
-qixos.LockFlakes        * config-vault @dispvm      allow target=@dispvm:<lock nube>
+qixos.LockFlakes        * config-vault @dispvm      allow target=@dispvm:qixos-admin-nix-dvm
 ```
 
-where `<lock nube>` is a nube with a netvm and `templateForDispvms = true`, for the
-disposables that fetch the new locks.
+The second lets the vault start disposables of the nix-dvm, which fetch the new locks.
 
 Finally, point nube configs at the vault:
 

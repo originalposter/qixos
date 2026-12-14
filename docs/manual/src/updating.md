@@ -42,14 +42,18 @@ again with `--print-from-disposable`.
 
 ### Setting it up
 
-The disposables come from a lock nube: a nube with a netvm and
-`templateForDispvms = true`, in any template family whose template you trust, since that
-template's Nix works out every lock. Then allow the admin to start them, in a file under
-`/etc/qubes/policy.d/` in dom0:
+The disposables come from `qixos-admin-nix-dvm`, which `apply` creates in every realm, as
+[The realm config](realm-config.md#the-admin-the-seed-template-and-the-nix-dvm) explains.
+The install lets the admin start them. An install from before v0.3.0 needs this line added
+in dom0, in `/etc/qubes/policy.d/55-qixos-admin.policy`:
 
 ```
-qixos.LockFlakes * qixos-admin @dispvm allow target=@dispvm:<lock nube>
+qixos.LockFlakes * qixos-admin @dispvm allow target=@dispvm:qixos-admin-nix-dvm
 ```
+
+Such an install also has to give `seedTemplate` a config. The nix-dvm runs the seed
+template's system unless `nixDvm` gives it one, and the system that install left on the seed
+template predates relocking.
 
 A config vault needs two more lines, which [Config vaults](config-vaults.md) gives.
 

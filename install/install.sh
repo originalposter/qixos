@@ -102,7 +102,11 @@ admin.vm.Remove + $QIXOS_ADMIN_NAME @tag:created-by-$QIXOS_ADMIN_NAME allow targ
 admin.vm.List + $QIXOS_ADMIN_NAME @tag:created-by-$QIXOS_ADMIN_NAME allow target=dom0
 
 # Allow access to internal qixos.Switch API to manage nix qubes
-qixos.Switch * $QIXOS_ADMIN_NAME @tag:created-by-$QIXOS_ADMIN_NAME allow user=root"
+qixos.Switch * $QIXOS_ADMIN_NAME @tag:created-by-$QIXOS_ADMIN_NAME allow user=root
+
+# Allow qixos-rebuild relock to lock flakes in disposables of $QIXOS_ADMIN_NAME-nix-dvm, which qixos-rebuild
+# apply creates. These disposables have a network, so this lets only the admin start them.
+qixos.LockFlakes * $QIXOS_ADMIN_NAME @dispvm allow target=@dispvm:$QIXOS_ADMIN_NAME-nix-dvm"
 
 # Must run this script as root. There is not a security distinction between root and user in dom0.
 if [ "$(id -u)" != "0" ]; then
