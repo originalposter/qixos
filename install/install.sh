@@ -139,10 +139,9 @@ if should_run 1 "$STEP_1"; then
   qvm-create "$NIX_BUILD_QUBE_NAME" --label red --template "$INSTALLATION_VMS_TEMPLATE" --class "StandaloneVM"
   echo "qvm-start $NIX_BUILD_QUBE_NAME"
   qvm-start "$NIX_BUILD_QUBE_NAME"
-  # We give this VM 30 GB in order to build the template. More than enough, but we will delete it at the end of
-  # the installation anyway
-  echo "qvm-volume resize $NIX_BUILD_QUBE_NAME:root $((30 * 1024 * 1024 * 1024))"
-  qvm-volume resize "$NIX_BUILD_QUBE_NAME":root $((30 * 1024 * 1024 * 1024))
+  # 50 GB to build the template in. The VM is deleted at the end of the installation.
+  echo "qvm-volume resize $NIX_BUILD_QUBE_NAME:root $((50 * 1024 * 1024 * 1024))"
+  qvm-volume resize "$NIX_BUILD_QUBE_NAME":root $((50 * 1024 * 1024 * 1024))
 
   echo "qvm-create $NIX_INSTALL_QUBE_NAME --label red --template $INSTALLATION_VMS_TEMPLATE --class StandaloneVM"
   qvm-create "$NIX_INSTALL_QUBE_NAME" --label red --template "$INSTALLATION_VMS_TEMPLATE" --class "StandaloneVM"
@@ -277,8 +276,8 @@ if should_run 8 "$STEP_8"; then
   # HACK: We can get arround this causing an error by shutting down the template before resizing
   echo "qvm-shutdown --wait $QIXOS_SEED_TEMPLATE"
   qvm-shutdown --wait "$QIXOS_SEED_TEMPLATE"
-  echo "qvm-volume resize $QIXOS_SEED_TEMPLATE:root $((30 * 1024 * 1024* 1024))"
-  qvm-volume resize "$QIXOS_SEED_TEMPLATE":root $((30 * 1024 * 1024* 1024))
+  echo "qvm-volume resize $QIXOS_SEED_TEMPLATE:root $((50 * 1024 * 1024* 1024))"
+  qvm-volume resize "$QIXOS_SEED_TEMPLATE":root $((50 * 1024 * 1024* 1024))
 
   touch "$STEP_8"
 fi

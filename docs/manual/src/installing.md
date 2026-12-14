@@ -7,7 +7,7 @@ qubes it creates.
 What the install does:
 
 1. Builds a NixOS template, packaged as an `.rpm`, in a throwaway standalone qube. That
-   qube needs network access and about 30 GB of disk.
+   qube needs network access and about 50 GB of disk.
 2. Installs it as the `nixos` template from a second throwaway qube with `qvm-template`. A
    temporary qrexec policy lets that qube create templates and touch `nixos`, nothing else.
    The policy and both throwaway qubes are removed afterwards.

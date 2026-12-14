@@ -86,8 +86,8 @@ Make sure that the building VM has enough disk space in its root filesystem to b
 ```
 qvm-create temporary-qixos-nix-build --label red --template fedora-43-xfce --class "StandaloneVM"
 qvm-create temporary-qixos-nix-install --label red --template fedora-43-xfce --class "StandaloneVM"
-# 30 GB
-qvm-volume resize temporary-qixos-nix-build:root $((30 * 1024 * 1024 * 1024))
+# 50 GB
+qvm-volume resize temporary-qixos-nix-build:root $((50 * 1024 * 1024 * 1024))
 ```
 
 ### Step 2
@@ -228,9 +228,9 @@ qvm-clone nixos qixos-admin-seed-template
 ```
 
 ### Step 8
-Make sure `qixos-admin-seed-template` is shut down and then resize the disk of the root filesystem to hold at least 30 GB
+Make sure `qixos-admin-seed-template` is shut down and then resize the disk of the root filesystem to hold at least 50 GB
 ```
-qvm-volume resize qixos-admin-seed-template:root 30GiB
+qvm-volume resize qixos-admin-seed-template:root 50GiB
 ```
 
 ### Step 9
