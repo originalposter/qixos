@@ -30,17 +30,15 @@ nix-dvm are a family: `seedTemplate.inputs` are its inputs and the nix-dvm is it
   is used from the next run. Without `admin` the admin is left as it is.
 - An `admin` written with `nube` goes in the realm config's `flake.nix` or in
   `families/<admin>.nix`, like a standalone.
-- The seed template is switched after every nube and before the admin. With `seedTemplate`
-  given a config it switches to that. Without one it switches to core alone, at the
-  `nixpkgs` and `qixCore` of an `admin` written with `nube`. With neither it is not
-  switched, and `nixDvm` cannot have a config.
-- A seed template that is switched is started and built on every `switch`.
-- The relock disposables run the seed template's system and can read its store. The
-  default sends it none of the realm config. A `seedTemplate` or `nixDvm` written with
-  `nube` sends it the realm config's `flake.nix`, as for any inline family.
-- A seed template from before inline nubes refuses its default config, and one given a
-  `nube`. The `switch` then fails after everything else has switched. Give `seedTemplate`
-  a `remoteFlake` on this release for one switch, and remove it again.
+- The seed template is switched only when `seedTemplate` gives it a config, after every
+  nube and before the admin. It is then started and built on every `switch`. Without a
+  config it is left as it is, and `nixDvm` cannot have a config either.
+- The relock disposables run the seed template's system and can read its store. A
+  `seedTemplate` or `nixDvm` written with `nube` sends it the realm config's `flake.nix`,
+  as for any inline family.
+- A seed template from before inline nubes refuses a `nube`. The `switch` then fails after
+  everything else has switched. Give `seedTemplate` a `remoteFlake` on this release for
+  one switch, and then the `nube`.
 
 ### Families and the realm config
 `qixos-rebuild` now uses the manual's names in its messages: a template and its AppVMs are

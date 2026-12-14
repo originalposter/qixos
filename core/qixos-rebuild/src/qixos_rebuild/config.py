@@ -356,19 +356,12 @@ class QixosConfig(CamelModel):
         if seed.delete_on_removal or self.nix_dvm.delete_on_removal or (self.admin is not None and self.admin.delete_on_removal):
             raise ConfigError("`deleteOnRemoval` cannot be set on `seedTemplate`, `nixDvm` or `admin`")
 
-        template, inputs = seed, seed.inputs
-        if not seed.configured:
-            if inputs:
-                raise ConfigError("`seedTemplate` has `inputs` and no `nube` to build with them")
-            if self.admin is not None and self.admin.inline:
-                # The default: core alone, at the admin's own pins. switch_templates
-                # supplies the nube, which the realm config does not have.
-                template = seed.model_copy(update={"inline": True})
-                inputs = {pin: self.admin.inputs[pin] for pin in PINS}
-        if self.nix_dvm.configured and not template.configured:
-            raise ConfigError("`nixDvm` has a config, which the seed template builds, and the seed template has none. Give `seedTemplate` a config, or declare an inline `admin`, whose pins the seed template then defaults to")
+        if seed.inputs and not seed.configured:
+            raise ConfigError("`seedTemplate` has `inputs` and no `nube` to build with them")
+        if self.nix_dvm.configured and not seed.configured:
+            raise ConfigError("`nixDvm` has a config, which the seed template builds, and the seed template has none. Give `seedTemplate` a config")
 
-        self.nube_families[seed.name] = NubeFamilyConfig(template=template, app_vms={nix_dvm: self.nix_dvm}, inputs=inputs)
+        self.nube_families[seed.name] = NubeFamilyConfig(template=seed, app_vms={nix_dvm: self.nix_dvm}, inputs=seed.inputs)
         if self.admin is not None:
             self.standalone_nubes[admin] = self.admin
         return self

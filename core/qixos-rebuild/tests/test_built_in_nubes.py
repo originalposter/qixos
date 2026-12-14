@@ -7,7 +7,6 @@ tests cover what is particular to the three: their names, the seed template's de
 config, the order they switch in, and the admin switching itself without qrexec.
 """
 import subprocess
-import tarfile
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
@@ -55,23 +54,11 @@ def test_the_seed_template_keeps_an_older_name():
     assert "qixos-admin-base-template" in config(seedTemplate={"name": "qixos-admin-base-template"}).nube_families
 
 
-def test_an_inline_admin_gives_the_seed_template_its_default_config():
-    """Bare core, at the admin's own nixpkgs and qixCore. Core has no url for either, so
-    the admin's pins are the only ones it can borrow."""
-    c = config(admin=INLINE_ADMIN)
+@pytest.mark.parametrize("admin", [INLINE_ADMIN, FLAKE])
+def test_an_admin_does_not_give_the_seed_template_a_config(admin):
+    c = config(admin=admin)
 
-    assert c.standalone_nubes[ADMIN].inline
-    seed_family = c.nube_families[SEED]
-    assert seed_family.template.inline
-    assert {name: given.url for name, given in seed_family.inputs.items()} == PINS
-    # Each has a lock of its own beside the realm config.
-    assert set(plan(c, ".").families) == {ADMIN, SEED}
-
-
-def test_a_flake_built_admin_leaves_the_seed_template_alone():
-    c = config(admin=FLAKE)
-
-    assert c.standalone_nubes[ADMIN].remote_flake.url == "github:example/nube"
+    assert ADMIN in c.standalone_nubes
     assert not c.nube_families[SEED].template.configured
 
 
@@ -89,28 +76,6 @@ def test_the_seed_template_and_the_nix_dvm_take_configs_of_their_own():
     assert config(nixDvm={"properties": {"memory": 500}}).nix_dvm.properties.label == "black"
     # Written properties do not cost it what makes it the nix-dvm.
     assert nix_dvm.properties.template_for_dispvms is True
-
-
-def test_the_default_seed_template_is_not_sent_the_realm_config(tmp_path, monkeypatch):
-    """Its default nube reads nothing from the realm config, and the relock disposables,
-    which run its root, should not be able to read every qube and vault the realm names."""
-    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
-    (tmp_path / "families").mkdir()
-    (tmp_path / "flake.nix").write_text("{ the realm }\n")
-    (tmp_path / f"families/{SEED}.lock").write_text("{}\n")
-    sent = {}
-
-    def capture(name, blob, archives, local):
-        with tarfile.open(archives[0]) as tar:
-            sent.update({n.removeprefix("./"): tar.extractfile(n).read() for n in tar.getnames() if tar.getmember(n).isfile()})
-
-    monkeypatch.setattr(admin_switch, "switch_protocol", capture)
-    c = config(admin=INLINE_ADMIN)
-
-    admin_switch.ping_template(SEED, c.nube_families[SEED], tmp_path, False, "qixosConfigurations.x", template_nube_expr=admin_switch.SEED_DEFAULT_NUBE)
-
-    assert sorted(sent) == [f"families/{SEED}.lock", "flake.nix"]
-    assert b"the realm" not in sent["flake.nix"]
 
 
 def test_a_seed_template_or_admin_without_the_tag_is_not_created():
@@ -193,6 +158,7 @@ def test_the_seed_template_switches_after_the_nubes_and_the_admin_last(switched)
     last because activating its new configuration can stop the run that is doing it."""
     c = config(
         admin=INLINE_ADMIN,
+        seedTemplate={"inline": True, "inputs": PINS},
         nubeFamilies={"t": {"template": FLAKE, "appVms": {}}},
         standaloneNubes={"s": FLAKE},
     )
@@ -206,14 +172,14 @@ def test_the_seed_template_switches_after_the_nubes_and_the_admin_last(switched)
         ("standalone", ADMIN), ("activate",),
     ]
     seed, admin = events[4][2], events[6][2]
-    # The default has no `nube` in the realm config to point at.
-    assert seed["template_nube_expr"] == "(_: { modules = [ ]; })"
+    assert seed["template_nube_expr"] == "config.seedTemplate.nube"
     assert admin == {"nube_expr": "config.admin.nube", "local": True}
 
 
 def test_only_can_pick_the_seed_template_or_the_admin(switched):
     c = config(
         admin=INLINE_ADMIN,
+        seedTemplate={"inline": True, "inputs": PINS},
         nubeFamilies={"t": {"template": FLAKE, "appVms": {}}},
         standaloneNubes={"s": FLAKE},
     )
@@ -223,7 +189,7 @@ def test_only_can_pick_the_seed_template_or_the_admin(switched):
 
 
 def test_a_seed_template_that_cannot_switch_does_not_keep_the_admin_from_switching(monkeypatch):
-    """A seed template from before inline nubes refuses its default config. The run still
+    """A seed template from before inline nubes refuses an inline config. The run still
     fails, after the admin has switched."""
     events = []
 
@@ -237,7 +203,7 @@ def test_a_seed_template_that_cannot_switch_does_not_keep_the_admin_from_switchi
     domains = {SEED: SimpleNamespace(shutdown=lambda: events.append("shutdown"))}
 
     with pytest.raises(OomKillerError, match="refused"):
-        admin_switch.switch_templates(config(admin=INLINE_ADMIN), SimpleNamespace(domains=domains, local_name=ADMIN), "./realm#x")
+        admin_switch.switch_templates(config(admin=INLINE_ADMIN, seedTemplate={"inline": True, "inputs": PINS}), SimpleNamespace(domains=domains, local_name=ADMIN), "./realm#x")
 
     assert events == [ADMIN, "activate"]
 

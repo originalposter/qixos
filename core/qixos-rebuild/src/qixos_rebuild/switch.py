@@ -4,7 +4,6 @@ import tempfile
 import os
 import hashlib
 
-import shutil
 
 from qixos_rebuild.errors import LocalFlakeError, QixosSwitchError
 from .config import FAMILIES_EXPR, FamilyInput, live_vault_flake, LocalFlake, nix_dvm_name, QixosConfig, NubeFamilyConfig, StandaloneVMConfig, split_flake_argument
@@ -268,10 +267,6 @@ def switch_protocol(tmpl_name: str, blob: ProtocolJson, tardirs: list[Path], loc
     log.info("[%s] qixos.Switch finished successfully", tmpl_name)
 
 
-# The seed template's `nube` when the realm config gives it none: core's own modules and
-# nothing else.
-SEED_DEFAULT_NUBE = "(_: { modules = [ ]; })"
-
 # An inline family's lock, relative to the realm config. `qixos-rebuild relock` writes it
 # and the switch ships it.
 FAMILY_LOCK = "families/{name}.lock"
@@ -340,19 +335,7 @@ def _switch_inline(name: str, inputs: dict[str, FamilyInput], template_nube_expr
         if not has_lock and os.path.lexists(qixos_config_dir / lock) and not os.path.isdir(qixos_config_dir / lock):
             # Switching without it would resolve every input afresh and say nothing.
             raise LocalFlakeError(f"[{name}] has a lock at {lock} that would not be sent to the template. It has to be a file that git does not ignore, reached without a symlink")
-        if template_nube_expr == SEED_DEFAULT_NUBE and not appvm_nube_exprs:
-            # Nothing built here reads the realm config, so an empty flake goes in its
-            # place, with the lock. The relock disposables run this template's root, have
-            # a network and read inputs nobody vetted, and the realm config names every
-            # qube and vault of the realm.
-            with tempfile.TemporaryDirectory() as stub:
-                (Path(stub) / "flake.nix").write_text("{ outputs = _: { }; }\n")
-                if has_lock:
-                    (Path(stub) / lock).parent.mkdir(parents=True)
-                    shutil.copyfile(qixos_config_dir / lock, Path(stub) / lock)
-                archived_paths.append(tar(Path(stub)))
-        else:
-            archived_paths.append(_tar_git_files(qixos_config_dir, ["flake.nix", "flake.lock", f"families/{name}.nix", f"families/{name}/", lock]))
+        archived_paths.append(_tar_git_files(qixos_config_dir, ["flake.nix", "flake.lock", f"families/{name}.nix", f"families/{name}/", lock]))
         tar_dirs.append(realm_dir)
 
         shipped = {}
@@ -556,7 +539,7 @@ def switch_templates(config: QixosConfig, app: QubesBase, flake_argument: str, o
         family = config.nube_families.get(name)
         if family is not None and not family.template.configured:
             # Only the seed template can be without one.
-            log.info("the seed template [%s] is not switched: `seedTemplate` gives it no config, and its default needs an `admin` configured inline", name)
+            log.info("the seed template [%s] is not switched: `seedTemplate` gives it no config", name)
             continue
         switched_something = True
         if name != admin:
@@ -586,7 +569,7 @@ def switch_templates(config: QixosConfig, app: QubesBase, flake_argument: str, o
             exprs = {}
             if name == seed:
                 exprs = {
-                    "template_nube_expr": "config.seedTemplate.nube" if config.seed_template.inline else SEED_DEFAULT_NUBE,
+                    "template_nube_expr": "config.seedTemplate.nube",
                     "appvm_nube_exprs": {nix_dvm: "config.nixDvm.nube"},
                 }
             # The template and the AppVMs that did build are good, so this family is shut
