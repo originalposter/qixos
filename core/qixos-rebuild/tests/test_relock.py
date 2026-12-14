@@ -40,11 +40,9 @@ def local_nube(path):
 
 def config(families=None, standalones=None):
     return QixosConfig.model_validate({
-        "managementTag": "created-by-admin",
-        "baseTemplate": "base",
         "nubeFamilies": families or {},
         "standaloneNubes": standalones or {},
-    })
+    }, context={"admin": "qixos-admin"})
 
 
 def test_each_live_flake_is_relocked_once():

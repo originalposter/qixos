@@ -149,7 +149,8 @@ def plan(config: QixosConfig, qixos_config_dir: Path) -> Plan:
                 _add(result.vaults.setdefault((vault, repo), []), flake_dir)
 
     for name, nube in nubes:
-        if nube.inline:
+        # Without a config there is no flake either.
+        if nube.inline or not nube.configured:
             continue
         if nube.local_flake is not None:
             # The tree the switch ships, so the lock is made from and written into what

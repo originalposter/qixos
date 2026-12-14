@@ -27,26 +27,26 @@ log = logging.getLogger("qixos")
 
 def cmd_apply(args, app):
     log.info("apply")
-    config = eval_config(args.flake)
-    apply(app, config, config.base_template, args.flake)
+    config = eval_config(args.flake, app.local_name)
+    apply(app, config, config.seed_template.name, args.flake)
     if not args.no_switch:
         switch_templates(config, app, args.flake, update_lockfile=args.update)
 
 
 def cmd_switch(args, app):
     log.info("switch")
-    config = eval_config(args.flake)
+    config = eval_config(args.flake, app.local_name)
     switch_templates(config, app, args.flake, only=args.only, update_lockfile=args.update)
 
 
 def cmd_relock(args, app):
     log.info("relock")
-    relock(eval_config(args.flake), _flake_argument_to_qixos_config_dir(args.flake), app.local_name, args.input, args.print_from_disposable)
+    relock(eval_config(args.flake, app.local_name), _flake_argument_to_qixos_config_dir(args.flake), app.local_name, args.input, args.print_from_disposable)
 
 
 def cmd_diff(args, app):
     log.info("diff")
-    config = eval_config(args.flake)
+    config = eval_config(args.flake, app.local_name)
     managed = get_managed_vms(app, config.management_tag)
     validate(app, config, args.flake)
     vm_changes = diff(app, config, managed)
