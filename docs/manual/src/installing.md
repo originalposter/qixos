@@ -23,8 +23,9 @@ What the install does:
 Steps 1 and 2 happen once per machine. Steps 3 to 5 make one realm; for another realm you
 repeat them under another admin name.
 
-You end up with `nixos`, which QixOS does not use again and you can use for anything,
-`qixos-admin-seed-template` and `qixos-admin`.
+You end up with `nixos`, `qixos-admin-seed-template` and `qixos-admin`. QixOS uses `nixos`
+again only to make another realm, so you can use it for anything, or delete it if you will
+not make another.
 
 ## Script or by hand
 
@@ -32,8 +33,8 @@ You end up with `nixos`, which QixOS does not use again and you can use for anyt
 from dom0. A script in dom0 can do anything, so check its hash against the signed one
 before you run it. It records each finished step in `/var/lib/qixos-install/` and skips it
 on the next run, so after a failure you can shut down the qube the failed step was using
-and run it again. `sudo ./dom0_qixos_install.sh 6` stops after step 6, and
-`sudo QIXOS_ADMIN_NAME=qixos-admin-test ./dom0_qixos_install.sh` makes a second realm, such as a
+and run it again. `sudo bash dom0_qixos_install.sh 6` stops after step 6, and
+`sudo QIXOS_ADMIN_NAME=qixos-admin-test bash dom0_qixos_install.sh` makes a second realm, such as a
 [test realm](test-realms.md).
 
 By hand takes longer, and you read every line before it goes into dom0. The parts to read

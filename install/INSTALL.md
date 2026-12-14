@@ -48,7 +48,7 @@ iHUEARYKAB0WIQS2DjPZNFBL6NulmcAoyV0EvVdp8QUCarzibgAKCRAoyV0EvVdp
 
 ### Installation script structure
 The installation script consists of 13 steps that correspond to the 13 steps in the manual install.
-You can run up to and including step X by running `sudo ./dom0_qixos_install.sh X`. Omitting X runs all steps.
+You can run up to and including step X by running `sudo bash dom0_qixos_install.sh X`. Omitting X runs all steps.
 Once a step has been completed it will create a file called `STEP_X_COMPLETE` inside `/var/lib/qixos-install/`.
 If you run the script another time it will skip all steps for which it finds such a file.
 
@@ -70,14 +70,13 @@ The number decides where it falls in policy evaluation order.
 outside its realm.
 
 `INSTALLATION_VMS_TEMPLATE`, `QIXOS_ADMIN_NAME` and `QIXOS_ADMIN_FLAKE` can also be set from the environment, for example
-`sudo QIXOS_ADMIN_NAME=qixos-admin-test ./dom0_qixos_install.sh`. Changing any of the others means editing the script,
+`sudo QIXOS_ADMIN_NAME=qixos-admin-test bash dom0_qixos_install.sh`. Changing any of the others means editing the script,
 which changes its hash, so verify the hash before you edit it.
 
 ### Running installation script
 Assuming the script is called `dom0_qixos_install.sh` you can install qixos by running the following in dom0:
 ```
-chmod +x ./dom0_qixos_install.sh
-sudo ./dom0_qixos_install.sh
+sudo bash dom0_qixos_install.sh
 ```
 
 ## Manual install
@@ -359,14 +358,14 @@ qvm-tags qixos-admin-seed-template add created-by-qixos-admin
 
 # After installation
 Once you are done you should have 3 new qubes: `qixos-admin`, `qixos-admin-seed-template`, and `nixos`.
-`nixos` is not used by QixOS at all after this. It is a basic nixos template that you can use for whatever purpose you want.
+`nixos` is not used by QixOS after this, except that another admin's install clones it in step 7. It is a basic nixos template that you can use for whatever purpose you want, or delete it if you will not install another admin.
 
 To get started you can clone the community repository and setup an example repo
-Inside qixos-admin:
+Inside `qixos-admin`:
 ```
 git clone https://github.com/originalposter/qixos-community
 cd qixos-community
-qixos-rebuild --flake ./users/op/outer-configs/example#example apply 
+qixos-rebuild --flake ./users/op/realm-configs/example#example apply 
 ```
 This will apply my (the author's) qixos configuration to your system.
 This means it will create new nubes as specified inside of the file pointed to by `--flake`.

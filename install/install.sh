@@ -116,7 +116,7 @@ if [ "$(id -u)" != "0" ]; then
 fi
 
 # Allow callers to decide which step to run up to
-# Call with `./install.sh 4` to run steps 1-4.
+# Call with `sudo bash install.sh 4` to run steps 1-4.
 # Omit the argument to run all steps
 MAX_STEP="${1:-999}"
 should_run() {
