@@ -16,7 +16,9 @@ nix-dvm are a family: `seedTemplate.inputs` are its inputs and the nix-dvm is it
 - `baseTemplate` is gone and a config that sets it is refused. The seed template is
   `<admin>-seed-template` unless `seedTemplate.name` says otherwise. An install made
   before this release has `<admin>-base-template`, so either set `seedTemplate.name` to
-  that or rename the qube in dom0.
+  that or rename the qube in dom0. Qubes renames by cloning and deleting, and the clone
+  does not keep the `created-by-<admin>` tag, so put it back afterwards:
+  `qvm-tags <admin>-seed-template add created-by-<admin>`.
 - `managementTag` is no longer needed. It is always `created-by-<admin>`, and a config
   that sets anything else is refused.
 - `apply` now creates `<admin>-nix-dvm`, an AppVM of the seed template with
