@@ -3,8 +3,8 @@ of their own.
 
 After validation the seed template is a family with the nix-dvm as its AppVM and the admin
 is a standalone, so apply, switch and relock treat them as they treat every nube. These
-tests cover what is particular to the three: their names, the seed template's default
-config, the order they switch in, and the admin switching itself without qrexec.
+tests cover what is particular to the three: their names, which of them have a config,
+the order they switch in, and the admin switching itself without qrexec.
 """
 import subprocess
 from types import SimpleNamespace
@@ -232,6 +232,17 @@ def test_a_nix_dvm_without_a_config_is_not_among_the_appvms_built(monkeypatch):
     admin_switch.ping_template(SEED, c.nube_families[SEED], ".", False, "qixosConfigurations.x")
 
     assert sent["blob"].remote_appvms == {} and sent["blob"].local_appvms == {}
+
+
+def test_an_inline_seed_template_does_not_build_a_nix_dvm_without_a_config(monkeypatch):
+    """Otherwise the template is asked to build `config.nixDvm.nube`, which is not there."""
+    sent = {}
+    monkeypatch.setattr(admin_switch, "_switch_inline", lambda name, inputs, template_nube_expr, appvm_nube_exprs, *a, **kw: sent.update(appvms=appvm_nube_exprs))
+    c = config(seedTemplate={"inline": True, "inputs": PINS})
+
+    admin_switch.switch_templates(c, SimpleNamespace(domains={SEED: SimpleNamespace(shutdown=lambda: None)}, local_name=ADMIN), "./realm#x")
+
+    assert sent["appvms"] == {}
 
 
 def test_the_admin_switches_itself_without_qrexec(monkeypatch):
