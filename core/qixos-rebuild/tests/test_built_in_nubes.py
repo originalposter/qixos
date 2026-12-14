@@ -123,6 +123,12 @@ def test_a_seed_template_or_admin_without_the_tag_is_not_created():
         state.diff(app, c, {SEED: SimpleNamespace()})
 
 
+def test_the_nix_dvm_cannot_stop_being_a_disposable_template():
+    """relock starts its disposables from it."""
+    with pytest.raises(ConfigError, match="templateForDispvms"):
+        config(nixDvm={"properties": {"templateForDispvms": False}})
+
+
 def test_a_nix_dvm_config_needs_a_seed_template_to_build_it():
     with pytest.raises(ConfigError, match="seed template"):
         config(nixDvm=FLAKE)
