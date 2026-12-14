@@ -23,8 +23,9 @@ COMPLETED_INSTALL_STEPS_DIR="/var/lib/qixos-install"
 # Name of temporary nixos template build and installation standalone qubes
 NIX_BUILD_QUBE_NAME="temporary-qixos-nix-build"
 NIX_INSTALL_QUBE_NAME="temporary-qixos-nix-install"
-# Name of the template the above qubes will be based on - reasonable to change but should be fedora
-INSTALLATION_VMS_TEMPLATE="fedora-43-xfce"
+# Template the above qubes are created from: the system's default template unless set from the environment.
+# It has to be a Fedora template, since step 4 installs a package with dnf.
+INSTALLATION_VMS_TEMPLATE="${INSTALLATION_VMS_TEMPLATE:-$(qubes-prefs default_template)}"
 
 # Name of the final qixos admin qube - reasonable to change
 QIXOS_ADMIN_NAME="${QIXOS_ADMIN_NAME:-"qixos-admin"}"
@@ -134,6 +135,16 @@ mkdir -p "$COMPLETED_INSTALL_STEPS_DIR"
 STEP_1="$COMPLETED_INSTALL_STEPS_DIR/STEP_1_COMPLETE"
 if should_run 1 "$STEP_1"; then
   echo "STEP 1: Creating $NIX_BUILD_QUBE_NAME and $NIX_INSTALL_QUBE_NAME based on $INSTALLATION_VMS_TEMPLATE"
+
+  # Checked now, not in step 4 after step 2's hour-long build. os-distribution is the ID in the template's
+  # /etc/os-release. A minimal Fedora template reports fedora too but lacks networking and passwordless root,
+  # and only its name tells it apart.
+  if [ "$(qvm-features "$INSTALLATION_VMS_TEMPLATE" os-distribution 2>/dev/null)" != "fedora" ] \
+      || [[ "$INSTALLATION_VMS_TEMPLATE" == *minimal* ]]; then
+    echo "$INSTALLATION_VMS_TEMPLATE is not a full Fedora template. Name one in INSTALLATION_VMS_TEMPLATE, for example:"
+    echo "sudo INSTALLATION_VMS_TEMPLATE=fedora-43-xfce bash $0"
+    exit 1
+  fi
   
   echo "qvm-create $NIX_BUILD_QUBE_NAME --label red --template $INSTALLATION_VMS_TEMPLATE --class StandaloneVM"
   qvm-create "$NIX_BUILD_QUBE_NAME" --label red --template "$INSTALLATION_VMS_TEMPLATE" --class "StandaloneVM"

@@ -58,8 +58,9 @@ know what you are doing.
 - `COMPLETED_INSTALL_STEPS_DIR` (`/var/lib/qixos-install`): where finished steps are recorded.
 - `NIX_BUILD_QUBE_NAME` and `NIX_INSTALL_QUBE_NAME` (`temporary-qixos-nix-build`, `temporary-qixos-nix-install`):
 the two temporary qubes.
-- `INSTALLATION_VMS_TEMPLATE` (`fedora-43-xfce`): the template the temporary qubes are created from.
-It has to be a Fedora template, since step 4 installs a package with `dnf`.
+- `INSTALLATION_VMS_TEMPLATE` (the system's default template): the template the temporary qubes are created from.
+It has to be a full Fedora template, not a minimal one, since step 2 needs networking and step 4 installs a package
+with `dnf`. Step 1 stops if it is not.
 - `QIXOS_ADMIN_NAME` (`qixos-admin`): the name of the admin qube.
 - `QIXOS_ADMIN_FLAKE` (the `qixos-admin` config in qixos-community at `CURRENT_VERSION`): the flake the admin is
 built from. It must be reachable without credentials.
@@ -68,7 +69,7 @@ The number decides where it falls in policy evaluation order.
 - `QIXOS_ADMIN_POLICY`: the admin's policy itself. A wrong change here can give the admin control over qubes
 outside its realm.
 
-`QIXOS_ADMIN_NAME` and `QIXOS_ADMIN_FLAKE` can also be set from the environment, for example
+`INSTALLATION_VMS_TEMPLATE`, `QIXOS_ADMIN_NAME` and `QIXOS_ADMIN_FLAKE` can also be set from the environment, for example
 `sudo QIXOS_ADMIN_NAME=qixos-admin-test ./dom0_qixos_install.sh`. Changing any of the others means editing the script,
 which changes its hash, so verify the hash before you edit it.
 
@@ -83,9 +84,11 @@ sudo ./dom0_qixos_install.sh
 ### Step 1
 Create 2 temporary standalone VMs which are used to build a nixos qubes template and install it on your system.
 Make sure that the building VM has enough disk space in its root filesystem to build the template.
+Both are created from your default template here, which has to be a full Fedora one, not a minimal one. If it is
+not, name such a template instead.
 ```
-qvm-create temporary-qixos-nix-build --label red --template fedora-43-xfce --class "StandaloneVM"
-qvm-create temporary-qixos-nix-install --label red --template fedora-43-xfce --class "StandaloneVM"
+qvm-create temporary-qixos-nix-build --label red --template "$(qubes-prefs default_template)" --class "StandaloneVM"
+qvm-create temporary-qixos-nix-install --label red --template "$(qubes-prefs default_template)" --class "StandaloneVM"
 # 50 GB
 qvm-volume resize temporary-qixos-nix-build:root $((50 * 1024 * 1024 * 1024))
 ```
@@ -111,7 +114,7 @@ qvm-copy /home/user/result/*.rpm
 ```
 
 ### Step 4
-In `temporary-qixos-nix-install` install the `qubes-core-agent-client` package in order to get `qvm-template`
+In `temporary-qixos-nix-install` install the `qubes-core-admin-client` package in order to get `qvm-template`
 ```
 sudo dnf install qubes-core-admin-client
 ```
