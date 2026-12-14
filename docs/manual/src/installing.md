@@ -12,9 +12,10 @@ What the install does:
    temporary qrexec policy lets that qube create templates and touch `nixos`, nothing else.
    The policy and both throwaway qubes are removed afterwards.
 3. Clones `nixos` into `qixos-admin-seed-template`, the seed template every template in the
-   realm is cloned from, and builds a config from qixos-community on it.
-4. Creates `qixos-admin` as a standalone from the seed template, running the admin's nube
-   config from qixos-community.
+   realm is cloned from, and builds the admin's nube config from qixos-community on it.
+4. Creates `qixos-admin` as a standalone from the seed template, so the admin starts out on
+   that config. The seed template stays on it until your realm config gives it one under
+   [`seedTemplate`](realm-config.md#the-admin-the-seed-template-and-the-nix-dvm).
 5. Adds the admin's permanent qrexec policy, which also lets the admin start disposables of
    `qixos-admin-nix-dvm` for `relock`, and tags the admin and the seed template with
    `created-by-qixos-admin`.
@@ -40,7 +41,7 @@ closely are the two policies: the temporary one in step 5 and the admin's in ste
 [The qrexec policy](qrexec-policy.md) explains what the admin's allows.
 
 The install fetches from GitHub at the `v0.2.0` tag: the template build from qixos, and the
-seed template and admin configs from the author's directory in qixos-community. Those are
-what you are trusting besides the script.
+admin's config from the author's directory in qixos-community. Those are what you are
+trusting besides the script.
 
 Once it is done, [Your first nube](first-nube.md) goes on from `qixos-admin`.

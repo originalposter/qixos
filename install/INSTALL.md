@@ -247,29 +247,27 @@ nixos-rebuild boot --flake /etc/nixos#nixos
 Then shut down the template.
 
 ### Step 10
-Now that the template has been initialized load a template configuration onto the template.
-You can use your own configuration for a qixos template or you can use mine (op /author)
+Now that the template has been initialized load the admin's configuration onto the template, since the admin is
+created from it in the next step. The seed template stays on this configuration until your realm config gives it
+one of its own.
+You can use your own configuration for the admin or you can use mine (op /author)
 I'll illustrate with my own.
 Inside `qixos-admin-seed-template`:
 ```
 sudo su
-nixos-rebuild boot --flake "git+https://github.com/originalposter/qixos-community?ref=refs/tags/v0.2.0&dir=users/op/nubes/templates/basic"#default
+nixos-rebuild boot --flake "git+https://github.com/originalposter/qixos-community?ref=refs/tags/v0.2.0&dir=users/op/nubes/standalones/qixos-admin"#default
+nix-collect-garbage
 ```
 
 Then shutdown the template
 
 ### Step 11
-Create the `qixos-admin` VM from `qixos-admin-seed-template`.
+Create the `qixos-admin` VM from `qixos-admin-seed-template`. It is a standalone, so it starts out with a copy of
+the template's root, already on the admin's configuration.
 In `dom0`:
 ```
 qvm-create qixos-admin -t qixos-admin-seed-template --label black --standalone
 ```
-
-In `qixos-admin`:
-```
-sudo nixos-rebuild boot --flake "git+https://github.com/originalposter/qixos-community?ref=refs/tags/v0.2.0&dir=users/op/nubes/standalones/qixos-admin"#default
-```
-Then shut down `qixos-admin`
 
 ### Step 12
 SECURITY CRITICAL - MAKE SURE YOU UNDERSTAND THIS
