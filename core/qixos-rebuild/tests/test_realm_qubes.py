@@ -85,7 +85,7 @@ def test_the_seed_template_and_the_nix_dvm_take_configs_of_their_own():
     nix_dvm = family.app_vms[NIX_DVM]
     assert nix_dvm.inline and nix_dvm.properties.label == "orange"
     # Nor do properties without a label cost it the one it is created with.
-    assert config(nixDvm={"properties": {"memory": 500}}).nix_dvm.properties.label == "red"
+    assert config(nixDvm={"properties": {"memory": 500}}).nix_dvm.properties.label == "black"
     # Written properties do not cost it what makes it the nix-dvm.
     assert nix_dvm.properties.template_for_dispvms is True
 

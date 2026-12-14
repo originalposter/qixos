@@ -283,9 +283,11 @@ class NixDvmConfig(AppVMConfig):
         # These are what it is for, so a config that writes other properties keeps them. A
         # copy, because the default above is one object.
         given = self.properties
+        if given.template_for_dispvms is False:
+            raise ConfigError("`nixDvm` cannot set `templateForDispvms = false`: `relock` starts its disposables from the nix-dvm")
         self.properties = given.model_copy(update={
-            "label": given.label or "red",
-            "template_for_dispvms": True if given.template_for_dispvms is None else given.template_for_dispvms,
+            "label": given.label or "black",
+            "template_for_dispvms": True,
             "netvm": given.netvm or QUBES_DEFAULT,
         })
         return self
