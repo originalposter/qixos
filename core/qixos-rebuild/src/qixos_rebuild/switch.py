@@ -7,7 +7,7 @@ import hashlib
 import shutil
 
 from qixos_rebuild.errors import LocalFlakeError, QixosSwitchError
-from .config import FAMILIES_EXPR, FamilyInput, live_vault_flake, LocalFlake, QixosConfig, NubeFamilyConfig, StandaloneVMConfig, split_flake_argument
+from .config import FAMILIES_EXPR, FamilyInput, live_vault_flake, LocalFlake, nix_dvm_name, QixosConfig, NubeFamilyConfig, StandaloneVMConfig, split_flake_argument
 from qubesadmin.app import QubesBase
 from pathlib import Path
 from qixos_rebuild.qrexec.protocol import ProtocolJson, Flake, FlakeAndDir, InlineInput, InlineNubes, OomKillerError, AppVmBuildError, NetworkError, DiskFullError, VersionNotSupportedError, SWITCH_LOG_PATH
@@ -539,7 +539,7 @@ def switch_templates(config: QixosConfig, app: QubesBase, flake_argument: str, o
     log.debug("config: %s", config)
     qixos_config_dir = _flake_argument_to_qixos_config_dir(flake_argument)
     admin, seed = app.local_name, config.seed_template.name
-    nix_dvm = next(iter(config.nube_families[seed].app_vms))
+    nix_dvm = nix_dvm_name(admin)
 
     # The admin last: activating its new configuration can restart what this run hangs
     # off. The seed template just before it.

@@ -272,6 +272,10 @@ class SeedTemplateConfig(TemplateVMConfig):
     inputs: dict[str, FamilyInput] = {}
 
 
+def nix_dvm_name(admin: str) -> str:
+    return f"{admin}-nix-dvm"
+
+
 class NixDvmConfig(AppVMConfig):
     """`<admin>-nix-dvm`, the AppVM of the seed template that `relock`'s disposables are
     started from. Without a config of its own it runs the seed template's root."""
@@ -339,7 +343,7 @@ class QixosConfig(CamelModel):
 
         seed = self.seed_template
         seed.name = seed.name or f"{admin}-seed-template"
-        nix_dvm = f"{admin}-nix-dvm"
+        nix_dvm = nix_dvm_name(admin)
         declared = set(self.standalone_nubes) | set(self.nube_families) | {
             name for family in self.nube_families.values() for name in family.app_vms
         }
