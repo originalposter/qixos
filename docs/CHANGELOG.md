@@ -15,10 +15,22 @@ nix-dvm are a family: `seedTemplate.inputs` are its inputs and the nix-dvm is it
 
 - `baseTemplate` is gone and a config that sets it is refused. The seed template is
   `<admin>-seed-template` unless `seedTemplate.name` says otherwise. An install made
-  before this release has `<admin>-base-template`, so either set `seedTemplate.name` to
-  that or rename the qube in dom0. Qubes renames by cloning and deleting, and the clone
-  does not keep the `created-by-<admin>` tag, so put it back afterwards:
-  `qvm-tags <admin>-seed-template add created-by-<admin>`.
+  before this release has `<admin>-base-template`. Either set `seedTemplate.name` to
+  that, or have the admin make the seed template under its new name, in two applies:
+
+  1. Set `seedTemplate.name = "<admin>-base-template"` and add this family, then run
+     `qixos-rebuild apply --no-switch`. Its config is a placeholder that is never built:
+
+         nubeFamilies."<admin>-seed-template" = {
+           template = { properties.label = "black"; remoteFlake = { url = "github:example/unused"; output = "unused"; }; };
+           appVms = { };
+         };
+
+  2. Remove that family and `seedTemplate.name`, and apply again.
+
+  Do not rename the qube in dom0. Qubes renames by cloning and deleting, and a clone made
+  in dom0 does not carry the `created-by-<admin>` tag. The old `<admin>-base-template`
+  stays, and can be removed in dom0.
 - `managementTag` is no longer needed. It is always `created-by-<admin>`, and a config
   that sets anything else is refused.
 - `apply` now creates `<admin>-nix-dvm`, an AppVM of the seed template with
