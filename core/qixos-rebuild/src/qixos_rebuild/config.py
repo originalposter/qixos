@@ -255,7 +255,7 @@ class NubeFamilyConfig(CamelModel):
         return self
 
 
-class RealmQubeProperties(VmProperties):
+class BuiltInNubeProperties(VmProperties):
     # The seed template exists before any config names it, so its label is only managed
     # when the config gives one. The nix-dvm has a label to fall back on.
     label: str | None = None
@@ -267,7 +267,7 @@ class SeedTemplateConfig(TemplateVMConfig):
     needs_config: ClassVar[bool] = False
     # `<admin>-seed-template` when unset.
     name: str | None = None
-    properties: RealmQubeProperties = RealmQubeProperties()
+    properties: BuiltInNubeProperties = BuiltInNubeProperties()
     # As a family's: the seed template and the nix-dvm are a family.
     inputs: dict[str, FamilyInput] = {}
 
@@ -280,7 +280,7 @@ class NixDvmConfig(AppVMConfig):
     """`<admin>-nix-dvm`, the AppVM of the seed template that `relock`'s disposables are
     started from. Without a config of its own it runs the seed template's root."""
     needs_config: ClassVar[bool] = False
-    properties: RealmQubeProperties = RealmQubeProperties()
+    properties: BuiltInNubeProperties = BuiltInNubeProperties()
 
     @model_validator(mode="after")
     def is_a_networked_disposable_template(self) -> "NixDvmConfig":
@@ -300,7 +300,8 @@ class NixDvmConfig(AppVMConfig):
 class QixosConfig(CamelModel):
     nube_families: dict[str, NubeFamilyConfig] = {}
     standalone_nubes: dict[str, StandaloneVMConfig] = {}
-    # `realm_qubes` below adds these three to the two dicts above, as a family and a standalone.
+    # The built-in nubes, which a realm has without declaring them. `built_in_nubes` below
+    # adds them to the two dicts above, as a family and a standalone.
     seed_template: SeedTemplateConfig = SeedTemplateConfig()
     nix_dvm: NixDvmConfig = NixDvmConfig()
     # The admin is switched only when it is declared.
@@ -328,7 +329,7 @@ class QixosConfig(CamelModel):
         return v
 
     @model_validator(mode="after")
-    def realm_qubes(self, info: ValidationInfo) -> "QixosConfig":
+    def built_in_nubes(self, info: ValidationInfo) -> "QixosConfig":
         """Add the seed template's family and the admin to the nubes of the config.
 
         The admin's name comes with the validation context. It is the name of the qube
