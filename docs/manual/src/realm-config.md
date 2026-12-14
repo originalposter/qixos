@@ -6,9 +6,6 @@ option fails the `apply` rather than doing nothing.
 
 ```nix
 qixosConfigurations.mine = {
-  managementTag = "created-by-qixos-admin";
-  baseTemplate = "qixos-admin-base-template";
-
   nubeFamilies.basic = {
     inputs = {
       nixpkgs = "nixpkgs/nixos-26.11";
@@ -52,10 +49,14 @@ qixosConfigurations.mine = {
 
 | Option            | Value                 | Meaning |
 |-------------------|-----------------------|---------|
-| `managementTag`   | tag name              | Required. The Qubes tag the admin's qubes carry. `apply` manages the qubes with this tag and no others. |
-| `baseTemplate`    | qube name             | Required. The template every new template and standalone is cloned from. |
 | `nubeFamilies`    | [template families](#a-template-family) | One entry per template family. The entry's name is the name of its template. `nubeClusters` is the old name and still works. |
 | `standaloneNubes` | [nubes](#a-nube)      | One entry per standalone, named after it. |
+| `seedTemplate`    | [see below](#the-admin-the-seed-template-and-the-nix-dvm) | The template every new template and standalone is cloned from. |
+| `nixDvm`          | [see below](#the-admin-the-seed-template-and-the-nix-dvm) | The disposable template `relock` starts its disposables from. |
+| `admin`           | [see below](#the-admin-the-seed-template-and-the-nix-dvm) | The admin itself. |
+
+`apply` manages the qubes that carry the tag `created-by-<admin>` and no others. dom0 puts
+that tag on every qube the admin creates.
 
 ## A template family
 
@@ -88,6 +89,44 @@ the [inputs it needs before it switches](inline-nube-configs.md#inputs-the-templ
 Without `deleteOnRemoval`, a qube whose entry you delete is left as it is, and you remove it
 from dom0 with `qvm-remove`. With it, the next `apply` deletes the qube and everything on
 it. `apply` goes by the value the entry had when it was last applied.
+
+## The admin, the seed template and the nix-dvm
+
+Every realm has three qubes it does not declare. The admin is one. The seed template is the
+template that new templates and standalones are cloned from. `<admin>-nix-dvm` is an AppVM of
+the seed template, and `relock` starts its disposables from it. Each has a key of its own
+in the realm config, and all three keys can be left out.
+
+| Option         | Value                            | Meaning |
+|----------------|----------------------------------|---------|
+| `seedTemplate` | a nube, with `name` and `inputs` | The seed template. `name` is the qube's name, `<admin>-seed-template` when left out. `inputs` are the inputs of the family it makes with the nix-dvm. |
+| `nixDvm`       | a nube                           | `<admin>-nix-dvm`. `apply` creates it, as a disposable template with the default netvm and the label `black` unless `properties` say otherwise. |
+| `admin`        | a nube, with `inputs`            | The admin. |
+
+```nix
+admin = {
+  properties.label = "black";
+  inputs = {
+    nixpkgs = "nixpkgs/nixos-26.11";
+    qixCore = "git+https://github.com/originalposter/qixos?ref=unstable";
+    community = "git+https://github.com/originalposter/qixos-community?ref=unstable&dir=users/op";
+  };
+  nube = i: {
+    modules = [ i.community.nixosModules.modules.environments.qixos-admin ];
+    specialArgs.inputs = i;
+  };
+};
+```
+
+Each is switched only when its key gives it a config. A seed template with one is switched
+after every other nube, and the admin last. The admin switches itself, is not shut down,
+and takes the new configuration into use at once. A `qixos-rebuild` that changed is used
+from the next run. The nix-dvm is built by the seed template, so `nixDvm` can only have a
+config when `seedTemplate` has one. Without one it runs the seed template's system.
+
+On the seed template and the nix-dvm `properties.label` can be left out, and the qube keeps
+the label it has. None of the three takes `deleteOnRemoval`, and no other nube can have
+one of their names.
 
 ## Nube configs in flakes of their own
 
