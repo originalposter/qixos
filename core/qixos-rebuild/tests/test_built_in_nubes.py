@@ -39,9 +39,9 @@ def test_a_realm_that_names_none_of_them_still_gets_the_nix_dvm():
     assert c.management_tag == "created-by-qixos-admin"
     assert c.seed_template.name == SEED
     assert ADMIN not in c.standalone_nubes
-    family = c.nube_families[SEED]
-    assert not family.template.configured
-    nix_dvm = family.app_vms[NIX_DVM]
+    seed_family = c.nube_families[SEED]
+    assert not seed_family.template.configured
+    nix_dvm = seed_family.app_vms[NIX_DVM]
     assert not nix_dvm.configured
     assert nix_dvm.properties.template_for_dispvms is True
     assert nix_dvm.properties.netvm == QUBES_DEFAULT
@@ -60,9 +60,9 @@ def test_an_inline_admin_gives_the_seed_template_its_default_config():
     c = config(admin=INLINE_ADMIN)
 
     assert c.standalone_nubes[ADMIN].inline
-    family = c.nube_families[SEED]
-    assert family.template.inline
-    assert {name: given.url for name, given in family.inputs.items()} == PINS
+    seed_family = c.nube_families[SEED]
+    assert seed_family.template.inline
+    assert {name: given.url for name, given in seed_family.inputs.items()} == PINS
     # Each has a lock of its own beside the realm config.
     assert set(plan(c, ".").families) == {ADMIN, SEED}
 
@@ -80,9 +80,9 @@ def test_the_seed_template_and_the_nix_dvm_take_configs_of_their_own():
         nixDvm={"inline": True, "properties": {"label": "orange"}},
     )
 
-    family = c.nube_families[SEED]
-    assert family.template.inline and family.template.properties.memory == 4000
-    nix_dvm = family.app_vms[NIX_DVM]
+    seed_family = c.nube_families[SEED]
+    assert seed_family.template.inline and seed_family.template.properties.memory == 4000
+    nix_dvm = seed_family.app_vms[NIX_DVM]
     assert nix_dvm.inline and nix_dvm.properties.label == "orange"
     # Nor do properties without a label cost it the one it is created with.
     assert config(nixDvm={"properties": {"memory": 500}}).nix_dvm.properties.label == "black"
