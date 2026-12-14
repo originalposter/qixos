@@ -314,7 +314,7 @@ def _tar_git_files(directory: Path, pathspecs: list[str]) -> Path:
         return Path(tmp.name)
 
 
-def _switch_inline(name: str, inputs: dict[str, FamilyInput], template: str, appvms: dict[str, str], realm_output: str,
+def _switch_inline(name: str, inputs: dict[str, FamilyInput], template_nube_expr: str, appvm_nube_exprs: dict[str, str], realm_output: str,
                    qixos_config_dir: Path, update_lockfile: bool, standalone: bool, template_uses_inputs: list[str] | None = None,
                    local: bool = False):
     """Switch a family whose nubes are written in the realm config.
@@ -340,7 +340,7 @@ def _switch_inline(name: str, inputs: dict[str, FamilyInput], template: str, app
         if not has_lock and os.path.lexists(qixos_config_dir / lock) and not os.path.isdir(qixos_config_dir / lock):
             # Switching without it would resolve every input afresh and say nothing.
             raise LocalFlakeError(f"[{name}] has a lock at {lock} that would not be sent to the template. It has to be a file that git does not ignore, reached without a symlink")
-        if template == SEED_DEFAULT_NUBE and not appvms:
+        if template_nube_expr == SEED_DEFAULT_NUBE and not appvm_nube_exprs:
             # Nothing built here reads the realm config, so an empty flake goes in its
             # place, with the lock. The relock disposables run this template's root, have
             # a network and read inputs nobody vetted, and the realm config names every
@@ -375,7 +375,7 @@ def _switch_inline(name: str, inputs: dict[str, FamilyInput], template: str, app
             tar_dirs=tar_dirs,
             update_lockfile=update_lockfile,
             standalone=standalone,
-            inline=InlineNubes(realm_dir=realm_dir, realm_output=realm_output, inputs=shipped, template_uses_inputs=template_uses_inputs, template=template, appvms=appvms,
+            inline=InlineNubes(realm_dir=realm_dir, realm_output=realm_output, inputs=shipped, template_uses_inputs=template_uses_inputs, template=template_nube_expr, appvms=appvm_nube_exprs,
                                lock=lock if has_lock else None),
         )
         log.info("protocol_blob: %s", protocol_blob.model_dump_json(indent=2))
@@ -436,8 +436,8 @@ def ping_standalone(standalone_name: str, standalone_config: StandaloneVMConfig,
 
 
 def ping_template(tmpl_name: str, family_config: NubeFamilyConfig, qixos_config_dir: Path, update_lockfile: bool, realm_output: str,
-                  template_expr: str | None = None, appvm_exprs: dict[str, str] = {}):
-    """Switch a template and build its AppVMs. `template_expr` and `appvm_exprs` are where
+                  template_nube_expr: str | None = None, appvm_nube_exprs: dict[str, str] = {}):
+    """Switch a template and build its AppVMs. `template_nube_expr` and `appvm_nube_exprs` are where
     the realm config has the `nube` of each, for the ones that are not under nubeFamilies.
 
     An AppVM without a config is left out. The template then keeps no closure for it, and
@@ -445,8 +445,8 @@ def ping_template(tmpl_name: str, family_config: NubeFamilyConfig, qixos_config_
     log.info("switching template [%s]", tmpl_name)
     if family_config.template.inline:
         family = f'{FAMILIES_EXPR}."{tmpl_name}"'
-        _switch_inline(tmpl_name, family_config.inputs, template_expr or f'{family}.template.nube',
-                       {name: appvm_exprs.get(name, f'{family}.appVms."{name}".nube') for name, nube in family_config.app_vms.items() if nube.configured},
+        _switch_inline(tmpl_name, family_config.inputs, template_nube_expr or f'{family}.template.nube',
+                       {name: appvm_nube_exprs.get(name, f'{family}.appVms."{name}".nube') for name, nube in family_config.app_vms.items() if nube.configured},
                        realm_output, qixos_config_dir, update_lockfile, False, family_config.template.uses_inputs)
         return
     tar_dirs = []
@@ -586,8 +586,8 @@ def switch_templates(config: QixosConfig, app: QubesBase, flake_argument: str, o
             exprs = {}
             if name == seed:
                 exprs = {
-                    "template_expr": "config.seedTemplate.nube" if config.seed_template.inline else SEED_DEFAULT_NUBE,
-                    "appvm_exprs": {nix_dvm: "config.nixDvm.nube"},
+                    "template_nube_expr": "config.seedTemplate.nube" if config.seed_template.inline else SEED_DEFAULT_NUBE,
+                    "appvm_nube_exprs": {nix_dvm: "config.nixDvm.nube"},
                 }
             # The template and the AppVMs that did build are good, so this family is shut
             # down to commit them and the rest are still switched. A full disk or no network

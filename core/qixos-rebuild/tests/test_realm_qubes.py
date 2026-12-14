@@ -106,7 +106,7 @@ def test_the_default_seed_template_is_not_sent_the_realm_config(tmp_path, monkey
     monkeypatch.setattr(admin_switch, "switch_protocol", capture)
     c = config(admin=INLINE_ADMIN)
 
-    admin_switch.ping_template(SEED, c.nube_families[SEED], tmp_path, False, "qixosConfigurations.x", template_expr=admin_switch.SEED_DEFAULT_NUBE)
+    admin_switch.ping_template(SEED, c.nube_families[SEED], tmp_path, False, "qixosConfigurations.x", template_nube_expr=admin_switch.SEED_DEFAULT_NUBE)
 
     assert sorted(sent) == [f"families/{SEED}.lock", "flake.nix"]
     assert b"the realm" not in sent["flake.nix"]
@@ -187,7 +187,7 @@ def test_the_seed_template_switches_after_the_nubes_and_the_admin_last(switched)
     ]
     seed, admin = events[4][2], events[6][2]
     # The default has no `nube` in the realm config to point at.
-    assert seed["template_expr"] == "(_: { modules = [ ]; })"
+    assert seed["template_nube_expr"] == "(_: { modules = [ ]; })"
     assert admin == {"nube_expr": "config.admin.nube", "local": True}
 
 
@@ -216,7 +216,7 @@ def test_their_own_nubes_are_read_from_their_own_keys(switched):
 
     (_, _, seed), _ = switched(c)
 
-    assert seed == {"template_expr": "config.seedTemplate.nube", "appvm_exprs": {NIX_DVM: "config.nixDvm.nube"}}
+    assert seed == {"template_nube_expr": "config.seedTemplate.nube", "appvm_nube_exprs": {NIX_DVM: "config.nixDvm.nube"}}
 
 
 def test_a_seed_template_without_a_config_is_neither_switched_nor_shut_down(switched):
