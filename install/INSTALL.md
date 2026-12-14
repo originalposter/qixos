@@ -216,24 +216,24 @@ qvm-remove temporary-qixos-nix-install
 QixOS lets you create multiple admin VMs and each controls its own set of nubes (nix qubes).
 The installation from step 1 to 6 is general and can be re-used.
 The remaining steps are for installing a specific admin VM. In the following tutorial we call it `qixos-admin`.
-However you can call it whatever you want, in that case whenever you see `qixos-admin` and `qixos-admin-base-template` replace it with whatever name you chose.
+However you can call it whatever you want, in that case whenever you see `qixos-admin` and `qixos-admin-seed-template` replace it with whatever name you chose.
 
 If you want to create multiple admins just repeat steps 7 and onwards but for different admin names.
 
 ### Step 7
-Create a TemplateVM based on `nixos` called `qixos-admin-base-template`.
+Create a TemplateVM based on `nixos` called `qixos-admin-seed-template`.
 ```
-qvm-clone nixos qixos-admin-base-template
+qvm-clone nixos qixos-admin-seed-template
 ```
 
 ### Step 8
-Make sure `qixos-admin-base-template` is shut down and then resize the disk of the root filesystem to hold at least 30 GB
+Make sure `qixos-admin-seed-template` is shut down and then resize the disk of the root filesystem to hold at least 30 GB
 ```
-qvm-volume resize qixos-admin-base-template:root 30GiB
+qvm-volume resize qixos-admin-seed-template:root 30GiB
 ```
 
 ### Step 9
-Do a first `nixos-rebuild boot` of `qixos-admin-base-template` to initialize the system.
+Do a first `nixos-rebuild boot` of `qixos-admin-seed-template` to initialize the system.
 Take a root shell rather than prefixing with `sudo`, since nix commands under `sudo` run
 into trouble (see `install/build-nix-template/README.md`).
 ```
@@ -246,7 +246,7 @@ Then shut down the template.
 Now that the template has been initialized load a template configuration onto the template.
 You can use your own configuration for a qixos template or you can use mine (op /author)
 I'll illustrate with my own.
-Inside `qixos-admin-base-template`:
+Inside `qixos-admin-seed-template`:
 ```
 sudo su
 nixos-rebuild boot --flake "git+https://github.com/originalposter/qixos-community?ref=refs/tags/v0.2.0&dir=users/op/nubes/templates/basic"#default
@@ -255,10 +255,10 @@ nixos-rebuild boot --flake "git+https://github.com/originalposter/qixos-communit
 Then shutdown the template
 
 ### Step 11
-Create the `qixos-admin` VM from `qixos-admin-base-template`.
+Create the `qixos-admin` VM from `qixos-admin-seed-template`.
 In `dom0`:
 ```
-qvm-create qixos-admin -t qixos-admin-base-template --label black --standalone
+qvm-create qixos-admin -t qixos-admin-seed-template --label black --standalone
 ```
 
 In `qixos-admin`:
@@ -344,15 +344,15 @@ qixos.Switch * qixos-admin @tag:created-by-qixos-admin allow user=root
 ```
 
 ### Step 13
-Add the `created-by-qixos-admin` tag to `qixos-admin` and `qixos-admin-base-template`.
+Add the `created-by-qixos-admin` tag to `qixos-admin` and `qixos-admin-seed-template`.
 In dom0:
 ```
 qvm-tags qixos-admin add created-by-qixos-admin
-qvm-tags qixos-admin-base-template add created-by-qixos-admin
+qvm-tags qixos-admin-seed-template add created-by-qixos-admin
 ```
 
 # After installation
-Once you are done you should have 3 new qubes: `qixos-admin`, `qixos-admin-base-template`, and `nixos`.
+Once you are done you should have 3 new qubes: `qixos-admin`, `qixos-admin-seed-template`, and `nixos`.
 `nixos` is not used by QixOS at all after this. It is a basic nixos template that you can use for whatever purpose you want.
 
 To get started you can clone the community repository and setup an example repo

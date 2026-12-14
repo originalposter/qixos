@@ -11,7 +11,7 @@ What the install does:
 2. Installs it as the `nixos` template from a second throwaway qube with `qvm-template`. A
    temporary qrexec policy lets that qube create templates and touch `nixos`, nothing else.
    The policy and both throwaway qubes are removed afterwards.
-3. Clones `nixos` into `qixos-admin-base-template`, the seed template every template in the
+3. Clones `nixos` into `qixos-admin-seed-template`, the seed template every template in the
    realm is cloned from, and builds a config from qixos-community on it.
 4. Creates `qixos-admin` as a standalone from the seed template, running the admin's nube
    config from qixos-community.
@@ -22,7 +22,7 @@ Steps 1 and 2 happen once per machine. Steps 3 to 5 make one realm; for another 
 repeat them under another admin name.
 
 You end up with `nixos`, which QixOS does not use again and you can use for anything,
-`qixos-admin-base-template` and `qixos-admin`.
+`qixos-admin-seed-template` and `qixos-admin`.
 
 ## Script or by hand
 

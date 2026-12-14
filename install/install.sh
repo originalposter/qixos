@@ -28,8 +28,9 @@ INSTALLATION_VMS_TEMPLATE="fedora-43-xfce"
 
 # Name of the final qixos admin qube - reasonable to change
 QIXOS_ADMIN_NAME="${QIXOS_ADMIN_NAME:-"qixos-admin"}"
-# The base template is used as clone basis for making new templates
-QIXOS_BASE_TEMPLATE="$QIXOS_ADMIN_NAME-base-template"
+# The seed template, which every template and standalone of the realm is cloned from. qixos-rebuild looks
+# for it under this name unless the realm config sets seedTemplate.name.
+QIXOS_SEED_TEMPLATE="$QIXOS_ADMIN_NAME-seed-template"
 
 # URL to the flake that the qixos admin template will switch to - very reasonable to change, but make sure it points
 # to a correct nube template configuration and that the url is accessible (not a private git repo)
@@ -255,66 +256,66 @@ fi
 
 STEP_7="$COMPLETED_INSTALL_STEPS_DIR/STEP_7_COMPLETE-$QIXOS_ADMIN_NAME"
 if should_run 7 "$STEP_7"; then
-  echo "STEP 7: Create TemplateVM $QIXOS_BASE_TEMPLATE from $NIXOS_TEMPLATE"
+  echo "STEP 7: Create TemplateVM $QIXOS_SEED_TEMPLATE from $NIXOS_TEMPLATE"
 
-  # Create qixos base template from nixos
-  echo "qvm-clone $NIXOS_TEMPLATE $QIXOS_BASE_TEMPLATE"
-  qvm-clone "$NIXOS_TEMPLATE" "$QIXOS_BASE_TEMPLATE"
+  # Create the seed template from nixos
+  echo "qvm-clone $NIXOS_TEMPLATE $QIXOS_SEED_TEMPLATE"
+  qvm-clone "$NIXOS_TEMPLATE" "$QIXOS_SEED_TEMPLATE"
 
   touch "$STEP_7"
 fi
 
 STEP_8="$COMPLETED_INSTALL_STEPS_DIR/STEP_8_COMPLETE-$QIXOS_ADMIN_NAME"
 if should_run 8 "$STEP_8"; then
-  echo "STEP 8: Resizing $QIXOS_BASE_TEMPLATE filesystem"
+  echo "STEP 8: Resizing $QIXOS_SEED_TEMPLATE filesystem"
 
   # TODO: Need to fix and package `/usr/lib/qubes/resize-rootfs` in nix template
   # HACK: We can get arround this causing an error by shutting down the template before resizing
-  echo "qvm-shutdown --wait $QIXOS_BASE_TEMPLATE"
-  qvm-shutdown --wait "$QIXOS_BASE_TEMPLATE"
-  echo "qvm-volume resize $QIXOS_BASE_TEMPLATE:root $((30 * 1024 * 1024* 1024))"
-  qvm-volume resize "$QIXOS_BASE_TEMPLATE":root $((30 * 1024 * 1024* 1024))
+  echo "qvm-shutdown --wait $QIXOS_SEED_TEMPLATE"
+  qvm-shutdown --wait "$QIXOS_SEED_TEMPLATE"
+  echo "qvm-volume resize $QIXOS_SEED_TEMPLATE:root $((30 * 1024 * 1024* 1024))"
+  qvm-volume resize "$QIXOS_SEED_TEMPLATE":root $((30 * 1024 * 1024* 1024))
 
   touch "$STEP_8"
 fi
 
 STEP_9="$COMPLETED_INSTALL_STEPS_DIR/STEP_9_COMPLETE-$QIXOS_ADMIN_NAME"
 if should_run 9 "$STEP_9"; then
-  echo "STEP 9: nixos-rebuild $QIXOS_BASE_TEMPLATE to install the nix basics"
+  echo "STEP 9: nixos-rebuild $QIXOS_SEED_TEMPLATE to install the nix basics"
 
   # Need to set proxy setting to have internet access in template
-  echo "qvm-run -p -u root $QIXOS_BASE_TEMPLATE 'all_proxy=127.0.0.1:8082 nixos-rebuild boot --flake /etc/nixos#nixos'"
-  qvm-run -p -u root "$QIXOS_BASE_TEMPLATE" "all_proxy=127.0.0.1:8082 nixos-rebuild boot --flake /etc/nixos#nixos"
+  echo "qvm-run -p -u root $QIXOS_SEED_TEMPLATE 'all_proxy=127.0.0.1:8082 nixos-rebuild boot --flake /etc/nixos#nixos'"
+  qvm-run -p -u root "$QIXOS_SEED_TEMPLATE" "all_proxy=127.0.0.1:8082 nixos-rebuild boot --flake /etc/nixos#nixos"
 
-  echo "qvm-shutdown --wait $QIXOS_BASE_TEMPLATE"
-  qvm-shutdown --wait "$QIXOS_BASE_TEMPLATE"
+  echo "qvm-shutdown --wait $QIXOS_SEED_TEMPLATE"
+  qvm-shutdown --wait "$QIXOS_SEED_TEMPLATE"
 
   touch "$STEP_9"
 fi
 
 STEP_10="$COMPLETED_INSTALL_STEPS_DIR/STEP_10_COMPLETE-$QIXOS_ADMIN_NAME"
 if should_run 10 "$STEP_10"; then
-  echo "STEP 10: Running nixos-rebuild boot on $QIXOS_BASE_TEMPLATE to the admin flake at $QIXOS_ADMIN_FLAKE"
+  echo "STEP 10: Running nixos-rebuild boot on $QIXOS_SEED_TEMPLATE to the admin flake at $QIXOS_ADMIN_FLAKE"
 
-  echo "qvm-run -p -u root $QIXOS_BASE_TEMPLATE 'all_proxy=127.0.0.1:8082 nixos-rebuild boot --flake $QIXOS_ADMIN_FLAKE --no-write-lock-file --refresh'"
-  qvm-run -p -u root "$QIXOS_BASE_TEMPLATE" "all_proxy=127.0.0.1:8082 nixos-rebuild boot --flake $QIXOS_ADMIN_FLAKE --no-write-lock-file --refresh"
+  echo "qvm-run -p -u root $QIXOS_SEED_TEMPLATE 'all_proxy=127.0.0.1:8082 nixos-rebuild boot --flake $QIXOS_ADMIN_FLAKE --no-write-lock-file --refresh'"
+  qvm-run -p -u root "$QIXOS_SEED_TEMPLATE" "all_proxy=127.0.0.1:8082 nixos-rebuild boot --flake $QIXOS_ADMIN_FLAKE --no-write-lock-file --refresh"
 
   echo "nix-collect-garbage"
-  qvm-run -p -u root "$QIXOS_BASE_TEMPLATE" "nix-collect-garbage"
+  qvm-run -p -u root "$QIXOS_SEED_TEMPLATE" "nix-collect-garbage"
 
-  echo "qvm-shutdown --wait $QIXOS_BASE_TEMPLATE"
-  qvm-shutdown --wait "$QIXOS_BASE_TEMPLATE"
+  echo "qvm-shutdown --wait $QIXOS_SEED_TEMPLATE"
+  qvm-shutdown --wait "$QIXOS_SEED_TEMPLATE"
 
   touch "$STEP_10"
 fi
 
 STEP_11="$COMPLETED_INSTALL_STEPS_DIR/STEP_11-$QIXOS_ADMIN_NAME"
 if should_run 11 "$STEP_11"; then
-  echo "STEP 11: Creating $QIXOS_ADMIN_NAME from $QIXOS_BASE_TEMPLATE"
+  echo "STEP 11: Creating $QIXOS_ADMIN_NAME from $QIXOS_SEED_TEMPLATE"
 
-  # Create qixos admin qube from the base template
-  echo "qvm-create $QIXOS_ADMIN_NAME -t $QIXOS_BASE_TEMPLATE --label black --standalone"
-  qvm-create "$QIXOS_ADMIN_NAME" -t "$QIXOS_BASE_TEMPLATE" --label black --standalone
+  # Create the qixos admin qube from the seed template
+  echo "qvm-create $QIXOS_ADMIN_NAME -t $QIXOS_SEED_TEMPLATE --label black --standalone"
+  qvm-create "$QIXOS_ADMIN_NAME" -t "$QIXOS_SEED_TEMPLATE" --label black --standalone
 
   touch "$STEP_11"
 fi
@@ -339,13 +340,15 @@ fi
 
 STEP_13="$COMPLETED_INSTALL_STEPS_DIR/STEP_13-$QIXOS_ADMIN_NAME"
 if should_run 13 "$STEP_13"; then
-  echo "STEP 13: Adding 'created-by-$QIXOS_ADMIN_NAME' tag to $QIXOS_ADMIN_NAME and $QIXOS_BASE_TEMPLATE"
+  echo "STEP 13: Adding 'created-by-$QIXOS_ADMIN_NAME' tag to $QIXOS_ADMIN_NAME and $QIXOS_SEED_TEMPLATE"
 
   echo "qvm-tags $QIXOS_ADMIN_NAME add created-by-$QIXOS_ADMIN_NAME"
   qvm-tags "$QIXOS_ADMIN_NAME" add "created-by-$QIXOS_ADMIN_NAME"
 
-  echo "qvm-tags $QIXOS_BASE_TEMPLATE add created-by-$QIXOS_ADMIN_NAME"
-  qvm-tags "$QIXOS_BASE_TEMPLATE" add "created-by-$QIXOS_ADMIN_NAME"
+  # dom0 tags only the qubes the admin creates itself, and the install made this one. qixos-rebuild refuses
+  # a seed template without the tag.
+  echo "qvm-tags $QIXOS_SEED_TEMPLATE add created-by-$QIXOS_ADMIN_NAME"
+  qvm-tags "$QIXOS_SEED_TEMPLATE" add "created-by-$QIXOS_ADMIN_NAME"
 
   touch "$STEP_13"
 fi
