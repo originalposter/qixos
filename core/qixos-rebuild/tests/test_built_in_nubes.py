@@ -89,8 +89,10 @@ def test_a_seed_template_or_admin_without_the_tag_is_not_created():
         state.diff(app, c, {SEED: SimpleNamespace()})
 
 
-def test_a_tagged_seed_template_and_admin_are_never_planned_for_creation():
+def test_a_tagged_seed_template_and_admin_are_never_planned_for_creation(tmp_path, monkeypatch):
     """The installer made both. Only the nix-dvm is the admin's to create."""
+    # The diff reads the delete-on-removal list, and creates it when it is missing.
+    monkeypatch.setattr(state, "_DELETE_ON_REMOVAL_LIST_PATH", str(tmp_path / "removal-list"))
     c = config(admin=FLAKE)
     managed = {SEED: MagicMock(), ADMIN: MagicMock()}
     app = SimpleNamespace(domains=managed, local_name=ADMIN)
