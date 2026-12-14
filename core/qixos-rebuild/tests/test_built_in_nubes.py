@@ -9,6 +9,7 @@ config, the order they switch in, and the admin switching itself without qrexec.
 import subprocess
 import tarfile
 from types import SimpleNamespace
+from unittest.mock import MagicMock
 
 import pytest
 
@@ -123,6 +124,19 @@ def test_a_seed_template_or_admin_without_the_tag_is_not_created():
         state.diff(app, c, {SEED: SimpleNamespace()})
 
 
+def test_a_tagged_seed_template_and_admin_are_never_planned_for_creation():
+    """The installer made both. Only the nix-dvm is the admin's to create."""
+    c = config(admin=FLAKE)
+    managed = {SEED: MagicMock(), ADMIN: MagicMock()}
+    app = SimpleNamespace(domains=managed, local_name=ADMIN)
+
+    changes = state.diff(app, c, managed)
+
+    assert not changes.templatevms_to_create
+    assert not changes.standalonevms_to_create
+    assert list(changes.appvms_to_create) == [NIX_DVM]
+
+
 def test_the_nix_dvm_cannot_stop_being_a_disposable_template():
     """relock starts its disposables from it."""
     with pytest.raises(ConfigError, match="templateForDispvms"):
@@ -195,6 +209,17 @@ def test_the_seed_template_switches_after_the_nubes_and_the_admin_last(switched)
     # The default has no `nube` in the realm config to point at.
     assert seed["template_nube_expr"] == "(_: { modules = [ ]; })"
     assert admin == {"nube_expr": "config.admin.nube", "local": True}
+
+
+def test_only_can_pick_the_seed_template_or_the_admin(switched):
+    c = config(
+        admin=INLINE_ADMIN,
+        nubeFamilies={"t": {"template": FLAKE, "appVms": {}}},
+        standaloneNubes={"s": FLAKE},
+    )
+
+    assert [e[:2] for e in switched(c, only=[SEED])] == [("template", SEED), ("shutdown", SEED)]
+    assert [e[:2] for e in switched(c, only=[ADMIN])] == [("standalone", ADMIN), ("activate",)]
 
 
 def test_a_seed_template_that_cannot_switch_does_not_keep_the_admin_from_switching(monkeypatch):
