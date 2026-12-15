@@ -397,7 +397,7 @@ def lock_inline_flake(protocol: ProtocolJson, declared: list[str] | None, update
                 shutil.copyfile(admin_lock, lock_path)
             except OSError as e:
                 raise NixosRebuildError(f"could not put the admin's lock in place: {e}")
-        lock_flake(FLAKE_DIR, update, moving)
+        lock_flake(FLAKE_DIR, update, moving, download_env(protocol))
     except (NixosRebuildError, OSError):
         for path, content in previous.items():
             if content is None:
@@ -589,7 +589,15 @@ def cause_of(error: Exception, kills_before: int | None) -> Exception:
     return error
 
 
-def lock_flake(flake_dir, update_lockfile: bool, always: list[str] = []):
+def download_env(protocol: ProtocolJson) -> dict | None:
+    """A template reaches the network only through its updates proxy. A standalone, the
+    admin among them, uses its netvm and may have no proxy to reach."""
+    if protocol.standalone:
+        return None
+    return {"https_proxy": QUBES_HTTP_PROXY_URL, "all_proxy": QUBES_HTTP_PROXY_URL, **os.environ}
+
+
+def lock_flake(flake_dir, update_lockfile: bool, always: list[str] = [], env: dict | None = None):
     """Lock a generated flake. `always` names inputs that are read again whatever the lock says."""
     if update_lockfile:
         lock_args = ["nix", "flake", "update", "--allow-dirty-locks", "--refresh", "--flake", str(flake_dir)]
@@ -605,11 +613,7 @@ def lock_flake(flake_dir, update_lockfile: bool, always: list[str] = []):
             lock_args,
             check=True,
             capture_output=True,
-            env={
-                "https_proxy": QUBES_HTTP_PROXY_URL,
-                "all_proxy": QUBES_HTTP_PROXY_URL,
-                **os.environ
-            },
+            env=env,
         )
     except subprocess.CalledProcessError as err:
         raise NixosRebuildError(f"nix flake lock failed: {err.stderr.decode()}")
@@ -652,10 +656,10 @@ def forget_removed_appvms(appvm_names, flake_per_appvm: bool = True):
 
 
 def build_and_switch(protocol: ProtocolJson):
-    build_env = {"https_proxy": QUBES_HTTP_PROXY_URL, "all_proxy": QUBES_HTTP_PROXY_URL, **os.environ} if not protocol.standalone else None
+    build_env = download_env(protocol)
 
     if protocol.inline is None:
-        lock_flake(FLAKE_DIR, protocol.update_lockfile)
+        lock_flake(FLAKE_DIR, protocol.update_lockfile, env=build_env)
         declared = None
     else:
         admin_lock = shipped_lock(protocol)
@@ -715,7 +719,7 @@ def build_and_switch(protocol: ProtocolJson):
         try:
             if protocol.inline is None:
                 generate_appvm_flake(name, appvms[name], template_input, protocol.template_flake.output)
-                lock_flake(flake_dir, protocol.update_lockfile)
+                lock_flake(flake_dir, protocol.update_lockfile, env=build_env)
             os.makedirs(out_link.parent, exist_ok=True)
             # A failed build leaves the previous out-link alone, so the AppVM keeps
             # booting the last closure that did build.
