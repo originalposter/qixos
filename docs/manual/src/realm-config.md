@@ -104,6 +104,21 @@ in the realm config, and all three keys can be left out.
 | `admin`        | a nube, with `inputs`            | The admin. |
 
 ```nix
+seedTemplate = {
+  inputs = {
+    nixpkgs = "nixpkgs/nixos-26.11";
+    qixCore = "git+https://github.com/originalposter/qixos?ref=unstable";
+    community = "git+https://github.com/originalposter/qixos-community?ref=unstable&dir=users/op";
+  };
+  nube = i: { modules = [ i.community.nixosModules.modules.profiles.basic-template ]; };
+};
+
+nixDvm = {
+  nube = i: {
+    modules = [ ({ pkgs, ... }: { environment.systemPackages = [ pkgs.git ]; }) ];
+  };
+};
+
 admin = {
   properties.label = "black";
   inputs = {
