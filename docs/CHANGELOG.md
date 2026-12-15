@@ -52,6 +52,15 @@ nix-dvm are a family: `seedTemplate.inputs` are its inputs and the nix-dvm is it
   everything else has switched. Give `seedTemplate` a `remoteFlake` on this release for
   one switch, and then the `nube`.
 
+### A nube config no longer has to enable flakes
+Core now sets `nix.settings.experimental-features = [ "nix-command" "flakes" ]` on every
+nube. A template whose config left it out switched once and then failed every later
+switch at `nix flake lock`. A config that also sets it keeps working.
+
+A template already in that state cannot switch to the fix. Roll it back first, as root
+in it: `nix-env -p /nix/var/nix/profiles/system --rollback`, then
+`/nix/var/nix/profiles/system/bin/switch-to-configuration switch`.
+
 ### Families and the realm config
 `qixos-rebuild` now uses the manual's names in its messages: a template and its AppVMs are
 a family, not a cluster, and the outer config is the realm config. In the realm config,
