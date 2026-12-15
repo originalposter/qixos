@@ -276,25 +276,15 @@ def test_the_admin_carries_on_past_a_family_whose_appvms_failed(monkeypatch, sta
     monkeypatch.setattr(subprocess, "Popen", qrexec)
 
     shut_down = []
-    template = types.SimpleNamespace(
-        template=types.SimpleNamespace(
-            inline=False,
-            local_flake=None,
-            remote_flake=types.SimpleNamespace(url="github:example/family", output="t"),
-        ),
-        app_vms={},
-    )
-    config = types.SimpleNamespace(
-        nube_families={"first": template, "second": template},
-        standalone_nubes={},
-    )
+    family = {"template": {"properties": {"label": "red"}, "remoteFlake": {"url": "github:example/family", "output": "t"}}, "appVms": {}}
+    config = QixosConfig.model_validate({"nubeFamilies": {"first": family, "second": family}}, context={"admin": "qixos-admin"})
     domains = {
         name: types.SimpleNamespace(shutdown=lambda name=name: shut_down.append(name))
         for name in config.nube_families
     }
 
     with pytest.raises(QixosSwitchError) as raised:
-        admin_switch.switch_templates(config, types.SimpleNamespace(domains=domains), "./realm#x")
+        admin_switch.switch_templates(config, types.SimpleNamespace(domains=domains, local_name="qixos-admin"), "./realm#x")
 
     assert called == ["first", "second"]
     assert shut_down == ["first", "second"]
@@ -493,7 +483,7 @@ def test_only_its_own_part_of_the_realm_config_is_shipped_to_a_family(tmp_path, 
     (realm / "families/c/link.nix").symlink_to(tmp_path / ".gitignore")
     sent = {}
 
-    def capture(name, blob, archives):
+    def capture(name, blob, archives, local):
         for dir_name, archive in zip(blob.tar_dirs, archives):
             with tarfile.open(archive) as tar:
                 sent[dir_name] = sorted(n.removeprefix("./") for n in tar.getnames())
@@ -502,14 +492,13 @@ def test_only_its_own_part_of_the_realm_config_is_shipped_to_a_family(tmp_path, 
     monkeypatch.setattr(admin_switch, "switch_protocol", capture)
     inline = {"properties": {"label": "red"}, "inline": True}
     family = QixosConfig.model_validate({
-        "managementTag": "t", "baseTemplate": "b",
         "nubeFamilies": {"c": {
             "inputs": {"nixpkgs": "n", "qixCore": "q", "mine": {"path": "./modules"},
                        "draft": "git+ssh://vault.qube/draft?ref=refs/qixos/live",
                        "notes": "git+ssh://vault.qube/notes?ref=refs/heads/main"},
             "template": {**inline, "usesInputs": ["mine"]}, "appVms": {"a": inline},
         }},
-    }).nube_families["c"]
+    }, context={"admin": "qixos-admin"}).nube_families["c"]
 
     admin_switch.ping_template("c", family, realm, False, "qixosConfigurations.x")
 
@@ -573,9 +562,8 @@ def test_a_lock_that_would_not_be_sent_stops_the_switch_on_the_admin(tmp_path, m
     monkeypatch.setattr(admin_switch, "switch_protocol", lambda *a: pytest.fail("switched"))
     inline = {"properties": {"label": "red"}, "inline": True}
     family = QixosConfig.model_validate({
-        "managementTag": "t", "baseTemplate": "b",
         "nubeFamilies": {"c": {"inputs": {"nixpkgs": "n", "qixCore": "q"}, "template": inline, "appVms": {}}},
-    }).nube_families["c"]
+    }, context={"admin": "qixos-admin"}).nube_families["c"]
 
     with pytest.raises(LocalFlakeError) as raised:
         admin_switch.ping_template("c", family, realm, False, "qixosConfigurations.x")

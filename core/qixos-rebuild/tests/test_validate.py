@@ -29,14 +29,13 @@ def nube_config(cls=AppVMConfig, **properties):
 
 
 def config(standalones=None, **app_vms):
-    return QixosConfig(
-        nubeFamilies={"tmpl": NubeFamilyConfig(
+    return QixosConfig.model_validate({
+        "nubeFamilies": {"tmpl": NubeFamilyConfig(
             appVms=app_vms, template=nube_config(TemplateVMConfig),
         )},
-        standaloneNubes=standalones or {},
-        managementTag="created-by-qixos-admin",
-        baseTemplate="base",
-    )
+        "standaloneNubes": standalones or {},
+        "seedTemplate": {"name": "base"},
+    }, context={"admin": "qixos-admin"})
 
 
 def app(**domains):

@@ -73,9 +73,11 @@ A template runs the `qixos.Switch` its last switch installed. When the new core 
 switch itself, the first switch installs it and builds the AppVMs with the old one, so
 switch twice.
 
-The admin and the seed template don't update with the realm. The admin keeps the
-`qixos-rebuild` its install built. To move it, run this in the admin with the admin config
-the install used, at the new tag, and restart it:
+The admin and the seed template update with the realm once the realm config gives them a
+config, under [`admin` and `seedTemplate`](realm-config.md#the-admin-the-seed-template-and-the-nix-dvm).
+Without one, each stays as the install left it, and the admin keeps the `qixos-rebuild` its
+install built. To move such an admin by hand, run this in it with the admin config the
+install used, at the new tag, and restart it:
 
 ```
 sudo nixos-rebuild boot --flake "git+https://github.com/originalposter/qixos-community?ref=refs/tags/<tag>&dir=users/op/nubes/standalones/qixos-admin#default"

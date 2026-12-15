@@ -42,9 +42,6 @@ A **realm config** with one template family:
 {
   outputs = { ... }: {
     qixosConfigurations.example = {
-      managementTag = "created-by-qixos-admin";
-      baseTemplate = "qixos-admin-base-template";
-
       nubeFamilies.basic = {
         inputs = {
           nixpkgs = "nixpkgs/nixos-26.11";
@@ -74,9 +71,6 @@ A **realm config** with one template family:
   };
 }
 ```
-
-`managementTag` and `baseTemplate` name the admin's tag and the template new templates are
-cloned from. You set them once.
 
 Each nube's `nube` is its nube config, here cut down to one package for `browser` and to
 nothing for the template. It is a function that takes the family's `inputs` and returns

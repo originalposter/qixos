@@ -278,8 +278,8 @@ def validate(app: QubesBase, config: QixosConfig, qixos_config_flake: str):
     # TODO: Validate that if local flake urls are ever used then `qixos_config_flake` points to a local url
     # Validate that the base template exists
     assert app.domains is not None
-    if config.base_template not in app.domains:
-        raise NoBaseTemplateError(config.base_template)
+    if config.seed_template.name not in app.domains:
+        raise NoBaseTemplateError(config.seed_template.name)
 
     # Need to build a list of all VMs to see if they provide network.
     # This dict contains all the VMs in our config
@@ -336,6 +336,12 @@ def validate(app: QubesBase, config: QixosConfig, qixos_config_flake: str):
 
 
 def diff(app: QubesBase, config: QixosConfig, managed: dict[str, QubesVM]) -> VmChanges:
+    # The installer made both and tagged them. Without the tag they would be planned as
+    # qubes to create, which clones the seed template onto its own name or the admin's.
+    for name in (config.seed_template.name, app.local_name):
+        if name not in managed and (name in config.nube_families or name in config.standalone_nubes):
+            raise QubesError(f"'{name}' does not carry the tag {config.management_tag}, so this admin cannot manage it. Add the tag in dom0: qvm-tags {name} add {config.management_tag}")
+
     desired_template_vms = {
         template_name: family_config
         for template_name, family_config in config.nube_families.items()
