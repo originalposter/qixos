@@ -2,6 +2,65 @@
 
 ## Unreleased
 
+### The realm config manages the admin, the seed template and the nix-dvm
+The template that new templates are cloned from is now called the seed template. The
+realm config has three new keys, all optional:
+
+    seedTemplate = { name = "qixos-admin-base-template"; properties = ...; nube = ...; };
+    nixDvm = { properties = ...; nube = ...; };
+    admin = { properties.label = "black"; inputs = ...; nube = ...; };
+
+Each takes a config the way a nube does, `nube` or a flake. The seed template and the
+nix-dvm are a family: `seedTemplate.inputs` are its inputs and the nix-dvm is its AppVM.
+
+- `baseTemplate` is gone and a config that sets it is refused. The seed template is
+  `<admin>-seed-template` unless `seedTemplate.name` says otherwise. An install made
+  before this release has `<admin>-base-template`. Either set `seedTemplate.name` to
+  that, or have the admin make the seed template under its new name, in two applies:
+
+  1. Set `seedTemplate.name = "<admin>-base-template"` and add this family, then run
+     `qixos-rebuild apply --no-switch`. Its config is a placeholder that is never built:
+
+         nubeFamilies."<admin>-seed-template" = {
+           template = { properties.label = "black"; remoteFlake = { url = "github:example/unused"; output = "unused"; }; };
+           appVms = { };
+         };
+
+  2. Remove that family and `seedTemplate.name`, and apply again.
+
+  Do not rename the qube in dom0. Qubes renames by cloning and deleting, and a clone made
+  in dom0 does not carry the `created-by-<admin>` tag. The old `<admin>-base-template`
+  stays, and can be removed in dom0.
+- `managementTag` is no longer needed. It is always `created-by-<admin>`, and a config
+  that sets anything else is refused.
+- `apply` now creates `<admin>-nix-dvm`, an AppVM of the seed template with
+  `templateForDispvms` and the default netvm. Point the `qixos.LockFlakes` policy line at
+  it. Without `nixDvm` it runs the seed template's system.
+- No nube can be called `<admin>`, `<admin>-nix-dvm` or the seed template's name.
+- With `admin` set, every `switch` also switches the admin, last and without shutting it
+  down, and then tries to activate the new configuration. A `qixos-rebuild` that changed
+  is used from the next run. Without `admin` the admin is left as it is.
+- An `admin` written with `nube` goes in the realm config's `flake.nix` or in
+  `families/<admin>.nix`, like a standalone.
+- The seed template is switched only when `seedTemplate` gives it a config, after every
+  nube and before the admin. It is then started and built on every `switch`. Without a
+  config it is left as it is, and `nixDvm` cannot have a config either.
+- The relock disposables run the seed template's system and can read its store. A
+  `seedTemplate` or `nixDvm` written with `nube` sends it the realm config's `flake.nix`,
+  as for any inline family.
+- A seed template from before inline nubes refuses a `nube`. The `switch` then fails after
+  everything else has switched. Give `seedTemplate` a `remoteFlake` on this release for
+  one switch, and then the `nube`.
+
+### A nube config no longer has to enable flakes
+Core now sets `nix.settings.experimental-features = [ "nix-command" "flakes" ]` on every
+nube. A template whose config left it out switched once and then failed every later
+switch at `nix flake lock`. A config that also sets it keeps working.
+
+A template already in that state cannot switch to the fix. Roll it back first, as root
+in it: `nix-env -p /nix/var/nix/profiles/system --rollback`, then
+`/nix/var/nix/profiles/system/bin/switch-to-configuration switch`.
+
 ### Families and the realm config
 `qixos-rebuild` now uses the manual's names in its messages: a template and its AppVMs are
 a family, not a cluster, and the outer config is the realm config. In the realm config,

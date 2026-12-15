@@ -3,7 +3,8 @@ from urllib.parse import unquote, urlsplit
 import re
 import subprocess
 from .errors import ConfigError, NixError
-from pydantic import BaseModel, ConfigDict, field_validator, model_validator
+from typing import ClassVar
+from pydantic import BaseModel, ConfigDict, ValidationInfo, field_validator, model_validator
 from pydantic.alias_generators import to_camel
 
 
@@ -129,11 +130,21 @@ class VmConfigMixin(CamelModel):
     # REALM_PROJECTION removes that function uncalled and sets this flag in its place.
     inline: bool = False
 
+    # Only the seed template and the nix-dvm can go without a config. Such a qube is
+    # created and reconciled like any other, and no switch builds anything for it.
+    needs_config: ClassVar[bool] = True
+
+    @property
+    def configured(self) -> bool:
+        return self.inline or self.remote_flake is not None or self.local_flake is not None
+
     @model_validator(mode="after")
     def exactly_one_flake(self) -> "VmConfigMixin":
         if self.inline:
             if self.remote_flake or self.local_flake:
                 raise ConfigError("a nube with `nube` set is configured inline and takes no flakes")
+            return self
+        if not self.configured and not self.needs_config:
             return self
         if self.remote_flake is None and self.local_flake is None:
             raise ConfigError("exactly one of remoteFlake or localFlake must be set")
@@ -228,7 +239,7 @@ class NubeFamilyConfig(CamelModel):
     def inline_or_not_as_one(self) -> "NubeFamilyConfig":
         # Inline AppVMs take nixpkgs and qixCore from the family's inputs, and flake AppVMs
         # follow their template's flake. A family therefore cannot mix the two.
-        if any(vm.inline != self.template.inline for vm in self.app_vms.values()):
+        if any(vm.inline != self.template.inline for vm in self.app_vms.values() if vm.configured):
             raise ConfigError("a family's template and AppVMs are either all inline (`nube`) or all built from flakes")
         check_inline_inputs("a family", self.template.inline, self.inputs)
         # The generated flake holds every nube of the family, and it names the template's
@@ -244,11 +255,59 @@ class NubeFamilyConfig(CamelModel):
         return self
 
 
+class BuiltInNubeProperties(VmProperties):
+    # The seed template exists before any config names it, so its label is only managed
+    # when the config gives one. The nix-dvm has a label to fall back on.
+    label: str | None = None
+
+
+class SeedTemplateConfig(TemplateVMConfig):
+    """The template every new template and standalone is cloned from. The installer makes
+    it, so qixos never creates it."""
+    needs_config: ClassVar[bool] = False
+    # `<admin>-seed-template` when unset.
+    name: str | None = None
+    properties: BuiltInNubeProperties = BuiltInNubeProperties()
+    # As a family's: the seed template and the nix-dvm are a family.
+    inputs: dict[str, FamilyInput] = {}
+
+
+def nix_dvm_name(admin: str) -> str:
+    return f"{admin}-nix-dvm"
+
+
+class NixDvmConfig(AppVMConfig):
+    """`<admin>-nix-dvm`, the AppVM of the seed template that `relock`'s disposables are
+    started from. Without a config of its own it runs the seed template's root."""
+    needs_config: ClassVar[bool] = False
+    properties: BuiltInNubeProperties = BuiltInNubeProperties()
+
+    @model_validator(mode="after")
+    def is_a_networked_disposable_template(self) -> "NixDvmConfig":
+        # These are what it is for, so a config that writes other properties keeps them. A
+        # copy, because the default above is one object.
+        given = self.properties
+        if given.template_for_dispvms is False:
+            raise ConfigError("`nixDvm` cannot set `templateForDispvms = false`: `relock` starts its disposables from the nix-dvm")
+        self.properties = given.model_copy(update={
+            "label": given.label or "black",
+            "template_for_dispvms": True,
+            "netvm": given.netvm or QUBES_DEFAULT,
+        })
+        return self
+
+
 class QixosConfig(CamelModel):
     nube_families: dict[str, NubeFamilyConfig] = {}
     standalone_nubes: dict[str, StandaloneVMConfig] = {}
-    management_tag: str
-    base_template: str
+    # The built-in nubes, which a realm has without declaring them. `built_in_nubes` below
+    # adds them to the two dicts above, as a family and a standalone.
+    seed_template: SeedTemplateConfig = SeedTemplateConfig()
+    nix_dvm: NixDvmConfig = NixDvmConfig()
+    # The admin is switched only when it is declared.
+    admin: StandaloneVMConfig | None = None
+    # Always `created-by-<admin>` once validated, the tag dom0 puts on what the admin creates.
+    management_tag: str | None = None
 
     @model_validator(mode="before")
     @classmethod
@@ -261,6 +320,51 @@ class QixosConfig(CamelModel):
                 raise ConfigError("a config has `nubeFamilies` or its old name `nubeClusters`, and not both")
             v = {key: value for key, value in v.items() if key != old[0]} | {"nubeFamilies": v[old[0]]}
         return v
+
+    @model_validator(mode="before")
+    @classmethod
+    def base_template_is_the_seed_template(cls, v):
+        if isinstance(v, dict) and ("baseTemplate" in v or "base_template" in v):
+            raise ConfigError("`baseTemplate` is now `seedTemplate.name`, and can be left out when the qube is called <admin>-seed-template")
+        return v
+
+    @model_validator(mode="after")
+    def built_in_nubes(self, info: ValidationInfo) -> "QixosConfig":
+        """Add the seed template's family and the admin to the nubes of the config.
+
+        The admin's name comes with the validation context. It is the name of the qube
+        this runs in, which the config does not know.
+        """
+        admin = info.context["admin"]
+
+        tag = f"created-by-{admin}"
+        if self.management_tag not in (None, tag):
+            raise ConfigError(f"`managementTag` is always {tag}, the tag dom0 puts on every qube [{admin}] creates. Remove it from the config")
+        self.management_tag = tag
+
+        seed = self.seed_template
+        seed.name = seed.name or f"{admin}-seed-template"
+        nix_dvm = nix_dvm_name(admin)
+        declared = set(self.standalone_nubes) | set(self.nube_families) | {
+            name for family in self.nube_families.values() for name in family.app_vms
+        }
+        for name in (admin, seed.name, nix_dvm):
+            if name in declared:
+                raise ConfigError(f"no nube can be called {name}: that is the admin, its seed template or its nix-dvm, which are configured under `admin`, `seedTemplate` and `nixDvm`")
+
+        # The admin carries its own tag, so it would be deleting itself.
+        if seed.delete_on_removal or self.nix_dvm.delete_on_removal or (self.admin is not None and self.admin.delete_on_removal):
+            raise ConfigError("`deleteOnRemoval` cannot be set on `seedTemplate`, `nixDvm` or `admin`")
+
+        if seed.inputs and not seed.configured:
+            raise ConfigError("`seedTemplate` has `inputs` and no `nube` to build with them")
+        if self.nix_dvm.configured and not seed.configured:
+            raise ConfigError("`nixDvm` has a config, which the seed template builds, and the seed template has none. Give `seedTemplate` a config")
+
+        self.nube_families[seed.name] = NubeFamilyConfig(template=seed, app_vms={nix_dvm: self.nix_dvm}, inputs=seed.inputs)
+        if self.admin is not None:
+            self.standalone_nubes[admin] = self.admin
+        return self
 
 
 # The nix expression for a config's families, whichever of the two names it uses. `config`
@@ -339,7 +443,7 @@ def split_flake_argument(flake: str) -> tuple[str, str]:
     return url, output
 
 
-def eval_config(flake: str) -> QixosConfig:
+def eval_config(flake: str, admin: str) -> QixosConfig:
     url, output = split_flake_argument(flake)
 
     command = ["nix", "eval", f"{url}#{output}", "--refresh", "--json", "--apply", REALM_PROJECTION]
@@ -349,5 +453,5 @@ def eval_config(flake: str) -> QixosConfig:
     except subprocess.CalledProcessError as e:
         raise NixError(f"could not evaluate flake: {e.stderr}") from e
 
-    qixos_config = QixosConfig.model_validate_json(result.stdout)
+    qixos_config = QixosConfig.model_validate_json(result.stdout, context={"admin": admin})
     return qixos_config

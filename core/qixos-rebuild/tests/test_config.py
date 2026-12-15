@@ -127,8 +127,6 @@ def test_the_admin_reads_an_inline_nube_without_calling_it(tmp_path):
     """
     realm = """
       {
-        managementTag = "t";
-        baseTemplate = "b";
         nubeFamilies.c = {
           inputs = { nixpkgs = "nixpkgs/nixos-unstable"; qixCore = { path = "core"; }; };
           template = { properties.label = "black"; nube = throw "the template's nube was forced"; };
@@ -218,8 +216,8 @@ def test_an_inline_appvm_cannot_take_the_templates_name_in_the_flake():
 @pytest.mark.parametrize("old_name", ["nubeClusters", "nube_clusters"])
 def test_families_can_still_be_written_under_their_old_name(old_name):
     family = {"template": {"properties": {"label": "red"}, "remoteFlake": {"url": "u", "output": "o"}}, "appVms": {}}
-    base = {"managementTag": "t", "baseTemplate": "b"}
+    admin = {"admin": "qixos-admin"}
 
-    assert list(QixosConfig.model_validate({**base, old_name: {"old": family}}).nube_families) == ["old"]
+    assert "old" in QixosConfig.model_validate({old_name: {"old": family}}, context=admin).nube_families
     with pytest.raises(ConfigError):
-        QixosConfig.model_validate({**base, old_name: {"old": family}, "nubeFamilies": {"new": family}})
+        QixosConfig.model_validate({old_name: {"old": family}, "nubeFamilies": {"new": family}}, context=admin)

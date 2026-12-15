@@ -37,7 +37,7 @@ class RenameError(Exception):
 
 class NoBaseTemplateError(Exception):
     def __init__(self, base_template_name: str) -> None:
-        super().__init__(f"base template {base_template_name} used to create templates from could not be found. Make sure the qixos admin VM has permission to list it.")
+        super().__init__(f"the seed template {base_template_name}, which new templates are cloned from, could not be found. If the qube has another name, such as the <admin>-base-template of an older install, set `seedTemplate.name` to it. Otherwise make sure the qixos admin VM has permission to list it.")
 
 
 class NoNetVmError(Exception):

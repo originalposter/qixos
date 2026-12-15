@@ -26,6 +26,9 @@ let
       # This qrexec endpoint is called by qixos-rebuild when switching
       # all of the templates.
       services.qubes.qrexec.packages = [ qixosSwitchPackage ];
+      # qixos.Switch runs `nix flake` and `nix build` on a flake. A nube's own config must
+      # not be able to leave them out, or its template's next switch fails.
+      nix.settings.experimental-features = [ "nix-command" "flakes" ];
 
       # I believe this should be set by us? I guess at least if we build the .iso?
       # or where should this value be specified? Should all config flakes define it?

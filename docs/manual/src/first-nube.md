@@ -25,8 +25,7 @@ git init
 {
   outputs = { ... }: {
     qixosConfigurations.mine = {
-      managementTag = "created-by-qixos-admin";
-      baseTemplate = "qixos-admin-base-template";
+      seedTemplate.name = "qixos-admin-base-template";
 
       nubeFamilies.basic = {
         inputs = {
@@ -63,6 +62,9 @@ The key under `nubeFamilies` names the template, so this makes a template called
 an AppVM called `browser`. Qube names are global, so if you already have a qube with either
 name, pick another.
 
+`seedTemplate.name` is the template that new templates are cloned from, under the name the
+install gave it.
+
 `inputs` are the flakes the family is built from: nixpkgs, QixOS core, and qixos-community
 for its modules. Each `nube` is that nube's config, a function that gets the inputs as `i`
 and returns NixOS modules. The template takes a ready-made module from qixos-community, and
@@ -77,8 +79,10 @@ git add .
 qixos-rebuild --flake .#mine diff
 ```
 
-`diff` shows what `apply` would change without changing anything. Here it should list two
-qubes to create. Then:
+`diff` shows what `apply` would change without changing anything. Here it should list three
+qubes to create: `basic`, `browser` and `qixos-admin-nix-dvm`, which every realm has and
+[The realm config](realm-config.md#the-admin-the-seed-template-and-the-nix-dvm) explains.
+Then:
 
 ```
 qixos-rebuild --flake .#mine apply

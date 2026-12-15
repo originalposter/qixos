@@ -138,7 +138,7 @@ def switch_family(tmp_path, monkeypatch):
     generated flake."""
     def switch(config, realm_dir):
         sent = {}
-        monkeypatch.setattr(admin_switch, "switch_protocol", lambda name, blob, archives: sent.update(
+        monkeypatch.setattr(admin_switch, "switch_protocol", lambda name, blob, archives, local: sent.update(
             blob=blob, archives={d: tmp_path / f"{d}.tar" for d in blob.tar_dirs},
             copies=[shutil.copy(a, tmp_path / f"{d}.tar") for d, a in zip(blob.tar_dirs, archives)]))
         admin_switch.ping_template("c", config.nube_families["c"], realm_dir, False, "qixosConfigurations.x")
@@ -185,8 +185,6 @@ def test_an_inline_family_switches_to_a_flake_nix_can_build_every_nube_from(nix,
     (work / "realm" / "flake.nix").write_text(f'''{{
       outputs = _: {{
         qixosConfigurations.x = {{
-          managementTag = "t";
-          baseTemplate = "b";
           # Under the name families had before, which the template has to read as well.
           nubeClusters.c = {{
             inputs = {{
@@ -210,7 +208,7 @@ def test_an_inline_family_switches_to_a_flake_nix_can_build_every_nube_from(nix,
     }}''')
     repo(work, {})
 
-    flake = switch_family(eval_config(f"{work / 'realm'}#x"), work / "realm")
+    flake = switch_family(eval_config(f"{work / 'realm'}#x", "qixos-admin"), work / "realm")
 
     assert sorted(root_inputs(flake / "flake.lock")) == ["community", "nixpkgs", "notes", "qixCore", "realm"]
     template = json.loads(nix("eval", "--json", f"{flake}#nixosConfigurations.template").stdout)
@@ -241,8 +239,6 @@ def test_a_template_starts_from_the_admins_lock_and_fetches_nothing_it_pins(nix,
     (work / "realm" / "flake.nix").write_text(f'''{{
       outputs = _: {{
         qixosConfigurations.x = {{
-          managementTag = "t";
-          baseTemplate = "b";
           nubeFamilies.c = {{
             inputs = {{
               nixpkgs = "{nixpkgs}";
@@ -265,7 +261,7 @@ def test_a_template_starts_from_the_admins_lock_and_fetches_nothing_it_pins(nix,
       }};
     }}''')
     repo(work, {})
-    config = eval_config(f"{work / 'realm'}#x")
+    config = eval_config(f"{work / 'realm'}#x", "qixos-admin")
 
     def in_place_of_the_disposable(tar, flake_dir, worktree, log, inputs=None):
         root = tmp_path / "disposable"
