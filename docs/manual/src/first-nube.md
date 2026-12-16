@@ -25,8 +25,6 @@ git init
 {
   outputs = { ... }: {
     qixosConfigurations.mine = {
-      seedTemplate.name = "qixos-admin-base-template";
-
       nubeFamilies.basic = {
         inputs = {
           nixpkgs = "nixpkgs/nixos-26.11";
@@ -61,9 +59,6 @@ git init
 The key under `nubeFamilies` names the template, so this makes a template called `basic` and
 an AppVM called `browser`. Qube names are global, so if you already have a qube with either
 name, pick another.
-
-`seedTemplate.name` is the template that new templates are cloned from, under the name the
-install gave it.
 
 `inputs` are the flakes the family is built from: nixpkgs, QixOS core, and qixos-community
 for its modules. Each `nube` is that nube's config, a function that gets the inputs as `i`

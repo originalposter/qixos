@@ -159,18 +159,16 @@ re-locked and which were not, and why. Every other nube is listed with the reaso
 left alone: a flake on a forge, or one on a branch, tag or rev. Only each nube's own
 `flake.lock` moves: a flake it reaches by a relative `path:` input keeps its own pins.
 
-To use it, create a nube that acts as the disposable template each `flake.lock` is re-locked
-in (the lock nube), with a netvm and `templateForDispvms = true`, and give dom0 the lines
-for what you re-lock, the first for localFlakes and the other two for a vault:
+Each `flake.lock` is re-locked in a disposable of `<admin>-nix-dvm`, which `apply` creates.
+A new install lets the admin start these disposables in
+`/etc/qubes/policy.d/55-<admin>.policy`. On an existing install, add this line there:
 
-    qixos.LockFlakes        * <admin> @dispvm   allow target=@dispvm:<lock nube>
-    qixos.RelockConfigVault * <admin> <vault>   allow
-    qixos.LockFlakes        * <vault> @dispvm   allow target=@dispvm:<lock nube>
+    qixos.LockFlakes * <admin> @dispvm allow target=@dispvm:<admin>-nix-dvm
 
-The lock nube's template decides every lock it computes, so it belongs in a cluster you
-trust with every flake it locks, such as the vault's. Each flake costs a disposable
-started and its inputs fetched from scratch, so a relock takes a while. The lock nube,
-and a vault, need a `qixCore` that includes this change.
+Each flake costs a disposable started and its inputs fetched from scratch, so a relock
+takes a while. The nix-dvm, and a vault, need a `qixCore` that includes this change. A
+nix-dvm without a config runs the seed template's system, which on an install from before
+this release predates it, so give `seedTemplate` a config first.
 
 ### A localFlake is built as `git add -A` would record it
 A localFlake's git root used to reach its template whole, `.git` included, and the build
