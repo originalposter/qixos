@@ -13,8 +13,11 @@ import json
 import subprocess
 import shutil
 import os
+import io
 import re
+import threading
 from string import Template
+from .lock_flakes import LOG_CAP, MAX_LOCK_BYTES, copy_capped
 from .protocol import ProtocolJson, Flake, InlineInput, VERSIONS, BreakingProtocolError, UnknownError, VersionNotSupportedError, UntarError, NixosRebuildError, MakeGitError, OomKillerError, AppVmBuildError, NetworkError, DiskFullError, SinceLast, SWITCH_LOG_PATH, SWITCH_LOG_TAG
 
 # Implements the qixos.Switch protocol between the qixos-admin VM's qixos-rebuild script
@@ -59,6 +62,63 @@ ACTIVATION_DIR = Path("/var/qixos/activation")
 
 # Where `nixos-rebuild boot` leaves the system it built.
 SYSTEM_PROFILE = "/nix/var/nix/profiles/system"
+
+# A bug in nix's evaluator can run crafted nix code as whoever evaluates it, so each AppVM's
+# config is evaluated and built as a DynamicUser in a unit of its own. Nothing the unit does
+# outlives it except what it prints, which root checks before using. It still reaches the
+# kernel, narrowed below, and the nix daemon, a bug in which is still a way to root.
+#
+# NoNewPrivileges, implied anyway, is what makes the setuid wrappers (sudo, qfile-unpacker)
+# inert here. /run/qubes holds the qrexec agent's socket, which accepts any local user, and
+# /run/dbus the system bus, whose services could keep state for the unit. IP sockets stay
+# for the updates proxy.
+APPVM_UNIT = [
+    "DynamicUser=yes",
+    "NoNewPrivileges=yes",
+    "ProtectHome=yes",
+    "InaccessiblePaths=-/rw -/usr/local -/run/qubes -/run/dbus",
+    # On disk and the unit's own. Implied by DynamicUser, /tmp and /var/tmp are tmpfs, and
+    # nix's caches (XDG_CACHE_HOME) go in /var/tmp.
+    "PrivateTmp=yes",
+    # Set on the unit, since a preexec_fn would reach only systemd-run.
+    "OOMScoreAdjust=500",
+    "RestrictNamespaces=yes",
+    "SystemCallFilter=@system-service",
+    # SIGSYS would leave nothing in switch.log.
+    "SystemCallErrorNumber=EPERM",
+    "SystemCallArchitectures=native",
+    "RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6",
+    "PrivateDevices=yes",
+    "ProtectKernelTunables=yes",
+    "ProtectKernelModules=yes",
+    "ProtectKernelLogs=yes",
+    "CapabilityBoundingSet=",
+    # Other processes' command lines, and the shared memory of the template's X clients.
+    "ProtectProc=invisible",
+    "PrivateIPC=yes",
+]
+# Run in front of every command in an AppVM's unit. A template's X server listens on an
+# abstract socket, which no setting of the unit can hide, and it accepts any local client.
+LANDLOCK = Path(__file__).with_name("landlock.py")
+
+# The units' XDG_CONFIG_HOME. Root writes it and the units only read it, so an AppVM cannot
+# widen it for the next one. See write_appvm_build_config.
+APPVM_BUILD_CONFIG_DIR = Path("/var/qixos/appvm-build-config")
+
+# Every lock root makes, and the archive, run with the qube's private volume hidden.
+# Any flake can name `path:/rw/...` as an input, and the lock would copy it into the store
+# the whole family reads. The rest of the disk is the root volume, which every AppVM boots
+# and can read as root of its own.
+# This stops nix copying a path. It does not contain an exploited nix, which is still root.
+# A PID namespace of its own, since `path:/proc/1/root/rw/...` would resolve in PID 1's
+# mount namespace, where /rw is visible. A /dev of its own, since `file+file:///dev/xvdb`
+# would read the whole volume through its block device.
+ROOT_LOCK_UNIT = ["InaccessiblePaths=-/rw -/home -/usr/local", "PrivateDevices=yes"]
+OWN_PID_NAMESPACE = ["unshare", "--pid", "--fork", "--mount-proc"]
+
+# A path the store holds, and nothing nix would read as a flake reference or installable.
+# The hash is nix's base-32, the name the characters nix allows in a store path's name.
+STORE_PATH = re.compile(r"/nix/store/[0-9abcdfghijklmnpqrsvwxyz]{32}-[0-9A-Za-z+\-._?=]+")
 
 QUBES_HTTP_PROXY_URL = "http://127.0.0.1:8082"
 
@@ -179,8 +239,31 @@ def read_protocol():
         # try above, which would report a failure here as the untar's.
         if not (tar_dir_absolute / ".git").exists():
             make_git(tar_dir_absolute)
+        open_to_units(tar_dir_absolute)
 
     return json_blob
+
+
+def open_to_units(repo: Path):
+    """Let the AppVM units read what nix reads of a shipped repo: what git tracks, and .git.
+
+    nix fetches an uncommitted git input from its source even when the store holds it, and
+    tar keeps the admin's modes, 700 under umask 077. A directory shipped without .git
+    arrives whole, so a file its .gitignore names, which no lock copies, stays as it came.
+    """
+    try:
+        listed = subprocess.run(["git", "-C", repo, "ls-files", "-z"], check=True, capture_output=True).stdout
+    except subprocess.CalledProcessError as err:
+        raise MakeGitError(f"could not list the files git tracks in {repo}: {err.stderr.decode(errors='replace')}")
+    tracked = set(os.fsdecode(listed).split("\0"))
+    for dirpath, _, filenames in os.walk(repo):
+        os.chmod(dirpath, os.stat(dirpath).st_mode | 0o555)
+        for filename in filenames:
+            path = os.path.join(dirpath, filename)
+            relative = os.path.relpath(path, repo)
+            # A link's own mode means nothing, and following one that dangles fails.
+            if not os.path.islink(path) and (relative in tracked or relative.startswith(".git" + os.sep)):
+                os.chmod(path, os.stat(path).st_mode | 0o444)
 
 
 def local_path_to_local_flake_url(local_path: str, tar_dir: Path) -> str:
@@ -597,26 +680,141 @@ def download_env(protocol: ProtocolJson) -> dict | None:
     return {"https_proxy": QUBES_HTTP_PROXY_URL, "all_proxy": QUBES_HTTP_PROXY_URL, **os.environ}
 
 
-def lock_flake(flake_dir, update_lockfile: bool, always: list[str] = [], env: dict | None = None):
-    """Lock a generated flake. `always` names inputs that are read again whatever the lock says."""
+def lock_args(flake_dir, update_lockfile: bool, always: list[str] = []) -> list[str]:
+    """The nix command that locks a generated flake. `always` names inputs that are read
+    again whatever the lock says."""
     if update_lockfile:
-        lock_args = ["nix", "flake", "update", "--allow-dirty-locks", "--refresh", "--flake", str(flake_dir)]
-    elif always:
+        return ["nix", "flake", "update", "--allow-dirty-locks", "--refresh", "--flake", str(flake_dir)]
+    if always:
         # Without --refresh nix answers from its cache of where a ref pointed, and misses an
         # edit to a vault's live ref made since the last switch.
-        lock_args = ["nix", "flake", "update", *always, "--allow-dirty-locks", "--refresh", "--flake", str(flake_dir)]
-    else:
-        lock_args = ["nix", "flake", "lock", "--allow-dirty-locks", str(flake_dir)]
+        return ["nix", "flake", "update", *always, "--allow-dirty-locks", "--refresh", "--flake", str(flake_dir)]
+    return ["nix", "flake", "lock", "--allow-dirty-locks", str(flake_dir)]
 
+
+def run_in_unit(properties: list[str], env: dict, args: list[str], what: str) -> bytes:
+    """Run args in a transient systemd unit with these properties and return its stdout.
+
+    What the unit prints may be an AppVM's choice, so at most MAX_LOCK_BYTES of stdout and
+    LOG_CAP of stderr are kept, and the rest is read and dropped. Kept whole, a unit printing
+    without end would take the switch's memory.
+    """
+    unit = ["systemd-run", "--quiet", "--wait", "--pipe", "--collect"]
+    for prop in properties:
+        unit += ["-p", prop]
+    # A unit starts with systemd's environment, not the caller's.
+    for key, value in env.items():
+        unit += ["-E", f"{key}={value}"]
+    # No stdin: --pipe would hand the unit the switch's own, which is the qrexec stream.
+    proc = subprocess.Popen([*unit, "--", *args], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    out, err = io.BytesIO(), bytearray()
+    # A thread per stream, so a unit filling one pipe cannot wedge the switch on the other.
+    readers = [
+        threading.Thread(target=copy_capped, args=(proc.stdout, out, MAX_LOCK_BYTES)),
+        threading.Thread(target=keep_tail, args=(proc.stderr, err, LOG_CAP)),
+    ]
+    for reader in readers:
+        reader.start()
+    for reader in readers:
+        reader.join()
+    if proc.wait() != 0:
+        raise NixosRebuildError(f"{what} failed: {err.decode(errors='replace')}")
+    return out.getvalue()
+
+
+def keep_tail(src, kept: bytearray, cap: int):
+    """Read src to its end, keeping its last cap bytes in kept. nix prints its error last."""
+    while chunk := src.read1(65536):
+        kept += chunk
+        del kept[:-cap]
+
+
+def run_as_root(args: list[str], env: dict | None, what: str) -> bytes:
+    """Run a nix command that fetches, as root, with the private volume hidden, and return
+    its stdout. See ROOT_LOCK_UNIT. `env` is download_env's, which is None for a standalone."""
+    return run_in_unit(ROOT_LOCK_UNIT, dict(os.environ) if env is None else env, [*OWN_PID_NAMESPACE, *args], what)
+
+
+def lock_flake(flake_dir, update_lockfile: bool, always: list[str] = [], env: dict | None = None):
+    """Lock a generated flake as root. See run_as_root."""
+    run_as_root(lock_args(flake_dir, update_lockfile, always), env, "nix flake lock")
+
+
+def archive_inputs(flake_dir: Path, env: dict):
+    """Copy every input flake_dir's lock pins into the store, as root. Never fails.
+
+    An AppVM's unit builds from that lock, and nix fetches a locked git input from its
+    source again unless the store holds it. The unit cannot reach a source only root can,
+    such as one behind split-ssh. A failure is not fatal, since the lock may pin an input
+    no nube uses: the units fetch what is missing themselves, and an AppVM that needs an
+    input only root can reach fails. An archive stops at the first input it cannot fetch,
+    so that also holds for the inputs after it. Root does not fetch the lock's entries one
+    by one instead: those under a third-party input are that input's to choose.
+    """
     try:
-        subprocess.run(
-            lock_args,
-            check=True,
-            capture_output=True,
-            env=env,
-        )
+        run_as_root(["nix", "flake", "archive", str(flake_dir)], env, "nix flake archive")
+    except (NixosRebuildError, OSError) as e:
+        log(f"not every input of {flake_dir} is in the store, so the AppVMs fetch the rest themselves: {e}")
+
+
+def appvm_command(args: list[str]) -> list[str]:
+    """args, unable to connect to an abstract unix socket such as the X server's."""
+    return [sys.executable, "-I", str(LANDLOCK), *args]
+
+
+def appvm_unit_env(build_env: dict | None) -> dict:
+    env = {
+        "PATH": os.environ.get("PATH", ""),
+        "XDG_CACHE_HOME": "/var/tmp",
+        "XDG_CONFIG_HOME": str(APPVM_BUILD_CONFIG_DIR),
+    }
+    if build_env is not None:
+        env |= {key: build_env[key] for key in ("https_proxy", "all_proxy")}
+    return env
+
+
+def write_appvm_build_config(tar_dirs):
+    """Let the AppVM units open the repos this switch shipped, and no other.
+
+    Nix reads a shipped directory through libgit2, which refuses a repository not owned by
+    the user opening it, and these are root's. safe.directory is how git and libgit2 are
+    told otherwise. Named one by one rather than `*`, so a repository anywhere else still
+    gets the check.
+    """
+    git_dir = APPVM_BUILD_CONFIG_DIR / "git"
+    os.makedirs(git_dir, exist_ok=True)
+    paths = (str(LOCAL_REPOS_DIR / tar_dir).replace("\\", "\\\\").replace('"', '\\"') for tar_dir in tar_dirs)
+    # Quoted, since git reads a bare `;` or `#` as the start of a comment.
+    safe = "".join(f'\tdirectory = "{path}"\n' for path in paths)
+    (git_dir / "config").write_text(f"[safe]\n{safe}")
+
+
+def build_appvm(flake_dir, name: str, out_link: Path, env: dict):
+    """Build an AppVM in a unit, and make out_link a gc root of what it built, as root.
+
+    /var/qixos/activation is read-only in the unit and must stay so: an AppVM that could
+    write there could point a sibling's link, which that sibling switches to as root at
+    boot, at a closure of its own choosing.
+    """
+    what = f"the build of AppVM [{name}]"
+    printed = run_in_unit(APPVM_UNIT, env, appvm_command([
+        "nix", "build", f'{flake_dir}#nixosConfigurations."{name}".config.system.build.toplevel',
+        # A unit resolving a missing input itself would build on a pin its template lacks.
+        "--no-link", "--print-out-paths", "--no-update-lock-file",
+    ]), what)
+    # What the unit printed is the AppVM's to choose, so root takes only one built store
+    # path from it. Given a flake reference, nix would fetch and evaluate it as root, and
+    # given a .drv, nix-store would build it as root. Rooting any other path gains the
+    # AppVM nothing, since it decides its own closure anyway.
+    built = printed.decode(errors="replace").removesuffix("\n")
+    if not STORE_PATH.fullmatch(built) or built.endswith(".drv"):
+        raise NixosRebuildError(f"{what} printed {built[:300]!r}, which is not one built store path")
+    # TODO: between the unit's exit and this, the closure has no gc root, so a collection
+    # landing in that moment fails this AppVM until the next switch.
+    try:
+        subprocess.run(["nix-store", "--realise", built, "--add-root", str(out_link)], check=True, capture_output=True)
     except subprocess.CalledProcessError as err:
-        raise NixosRebuildError(f"nix flake lock failed: {err.stderr.decode()}")
+        raise NixosRebuildError(f"could not keep what {what} built: {err.stderr.decode()}")
 
 
 def run_build(args, what: str, env):
@@ -705,6 +903,16 @@ def build_and_switch(protocol: ProtocolJson):
             # The template did switch, so this failure is reported as its AppVMs'.
             raise AppVmBuildError(f"the template switched but the rest of its family's inputs could not be locked, so no AppVM was built: {e}")
 
+    if protocol.inline is not None:
+        archive_inputs(Path(FLAKE_DIR), build_env)
+    try:
+        write_appvm_build_config(protocol.tar_dirs)
+    except OSError as e:
+        log(e)
+        # The template did switch, so this failure is reported as its AppVMs'.
+        raise AppVmBuildError(f"the template switched but its AppVMs cannot be built: {e}")
+    unit_env = appvm_unit_env(build_env)
+
     # One nix at a time. Each evaluates a whole NixOS system, and several at once is the
     # memory peak that building them apart is meant to avoid.
     failed = []
@@ -720,14 +928,11 @@ def build_and_switch(protocol: ProtocolJson):
             if protocol.inline is None:
                 generate_appvm_flake(name, appvms[name], template_input, protocol.template_flake.output)
                 lock_flake(flake_dir, protocol.update_lockfile, env=build_env)
+                archive_inputs(flake_dir, build_env)
             os.makedirs(out_link.parent, exist_ok=True)
             # A failed build leaves the previous out-link alone, so the AppVM keeps
             # booting the last closure that did build.
-            run_build(
-                ["nix", "build", f'{flake_dir}#nixosConfigurations."{name}".config.system.build.toplevel', "--out-link", str(out_link)],
-                f"the build of AppVM [{name}]",
-                build_env,
-            )
+            build_appvm(flake_dir, name, out_link, unit_env)
             log(f"built AppVM [{name}]")
         except (NixosRebuildError, OSError) as e:
             log(e)
