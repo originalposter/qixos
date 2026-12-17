@@ -532,7 +532,7 @@ def test_inputs_that_cannot_be_locked_after_the_switch_cost_the_appvms_not_the_t
 # template, and /run/dbus the system bus, whose services could keep state for it. The
 # template's X server listens on an abstract socket, which accepts any local client and which
 # no path setting can hide. Other processes and the template's shared memory are not the
-# unit's to see.
+# unit's to see, and /dev/shm can hold a file another user left writable.
 APPVM_UNIT = {
     "no abstract sockets",
     "DynamicUser=yes", "NoNewPrivileges=yes", "ProtectHome=yes", "InaccessiblePaths=-/rw -/usr/local -/run/qubes -/run/dbus",
@@ -540,6 +540,7 @@ APPVM_UNIT = {
     "SystemCallArchitectures=native", "RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6",
     "PrivateDevices=yes", "ProtectKernelTunables=yes", "ProtectKernelModules=yes",
     "ProtectKernelLogs=yes", "CapabilityBoundingSet=", "ProtectProc=invisible", "PrivateIPC=yes",
+    "TemporaryFileSystem=/dev/shm:mode=1777",
 }
 # What a lock root makes must not see. Any flake can name `path:/rw/...` as an input, and the
 # lock copies it into the store the whole family reads. Without a PID namespace of its own,

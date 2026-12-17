@@ -96,6 +96,9 @@ APPVM_UNIT = [
     # Other processes' command lines, and the shared memory of the template's X clients.
     "ProtectProc=invisible",
     "PrivateIPC=yes",
+    # PrivateDevices binds the template's own /dev/shm in, where a file another user left
+    # writable would outlive the unit.
+    "TemporaryFileSystem=/dev/shm:mode=1777",
 ]
 # Run in front of every command in an AppVM's unit. A template's X server listens on an
 # abstract socket, which no setting of the unit can hide, and it accepts any local client.
