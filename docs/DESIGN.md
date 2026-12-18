@@ -113,7 +113,8 @@ The positive consequences of using our design are:
 AppVMs can run root systemd services without the template having to run these. E.g the wireguard daemon.
 2. Configuring an AppVM is as simple as on NixOS.
 Each AppVM can declare exactly what packages they need rather than having to collect them all in the TemplateVMs config.
-3. The TemplateVM is able to utilize the nix build sandbox in order to build each AppVM configuration in isolation.
+3. The TemplateVM is able to evaluate and build each AppVM configuration in isolation, as a throwaway user of its own.
+The builds themselves also run in the nix build sandbox.
 4. The TemplateVM can switch into a minimal configuration which has a very small attack surface.
 5. The same minimal TemplateVM config can be used for essentially all TemplateVMs.
 6. The AppVMs all share the same `/nix/store/` in a maximally efficient way.
@@ -123,7 +124,7 @@ The negative consequences of this are:
 2. Each TemplateVM needs to know what AppVMs will depend on it.
 3. It introduces runtime complexity by having each AppVM run a systemd job which calls `nixos-rebuild test` on each boot.
 
-There are 2 security considerations introduced by this design decision. They both arise due the the shared `/nix/store/`.
+There are 3 security considerations introduced by this design decision. The first 2 arise due the the shared `/nix/store/`.
 1. If a secret is put in the `/nix/store/` then these can be read by the TemplateVM and all AppVMs that share the template.
 It is important that the user is aware of this risk and does not put plaintext secrets in their config.
 In the nix ecosystem the `/nix/store/` is considered "world-readable" and it is therefore considered bad practice to put secrets in the config.
@@ -131,6 +132,13 @@ For that reason the nix tooling will not put secrets there and there are multipl
 
 2. If an AppVM is employing security through obfuscation then other AppVMs will be able to read the config and therefore de-obfuscate.
 This is not a recommended practice in any serious security engineering anyway.
+
+3. The TemplateVM evaluates and builds every AppVM's config, and per desiderata 3 that config may be malicious.
+A bug in nix's evaluator can run code as whoever evaluates the config, so each AppVM's config is evaluated and built as a throwaway user in a systemd unit of its own.
+The unit can't see `/rw`, `/home`, qrexec, the system bus or the template's X server, and nothing it does outlives it except the store path it hands back, which the template checks before linking it.
+Locks are still made by root. One lock pins the template and all of its AppVMs, and private inputs need root's access to split-ssh and qrexec.
+A lock parses each input's `flake.nix` but doesn't evaluate it. Root's locks can't see `/rw`, `/home`, `/usr/local` or the block devices, so a malicious input can't copy the template's private volume into the shared store.
+What is left is the nix daemon and the kernel. A bug in either is still a way to root on the template, and only building in a disposable would remove that.
 
 ## Design decision 4
 When `qixos-rebuild` switches a TemplateVM or StandaloneVM it uses `qixos.Switch` to generate `/var/qixos/template-flake/flake.nix` and `/var/qixos/appvm-flakes/<name>/flake.nix` which act as an intermediary steps before calling `nixos-rebuild boot` on the template flake.
