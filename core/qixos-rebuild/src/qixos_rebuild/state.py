@@ -190,11 +190,13 @@ def _referenced(curr_vm: CurrentVM, prop: str) -> VmName | None:
 def vms_still_referenced(
         managed: dict[VmName, CurrentVM],
         to_delete: dict[VmName, CurrentVM],
+        declared: dict[VmName, VmProperties],
 ) -> dict[VmName, list[tuple[VmName, str]]]:
-    """Qubes about to be deleted that a surviving qube still names, and under which property.
+    """Qubes about to be deleted that a surviving qube will still name, and under which property.
 
-    Only a qube that set the property counts. Reading one of these resolves the qubes
-    default when the qube did not set it, so without that distinction every qube
+    A value its config in `declared` gives wins, since apply reconciles before it deletes.
+    Otherwise only a qube that set the property counts. Reading one of these resolves the
+    qubes default when the qube did not set it, so without that distinction every qube
     inheriting a default would be reported as naming it.
     """
     in_use: dict[VmName, list[tuple[VmName, str]]] = {}
@@ -202,9 +204,13 @@ def vms_still_referenced(
         if vm_name in to_delete:
             continue
         for prop in BLOCKING_PROPERTIES:
-            if curr_vm.property_is_default(prop):
+            wanted = getattr(declared.get(vm_name), prop, None)
+            if wanted is not None:
+                referenced = None if wanted in (QUBES_DEFAULT, QUBES_NONE) else wanted
+            elif curr_vm.property_is_default(prop):
                 continue
-            referenced = _referenced(curr_vm, prop)
+            else:
+                referenced = _referenced(curr_vm, prop)
             if referenced is not None and referenced in to_delete:
                 in_use.setdefault(referenced, []).append((vm_name, prop))
     return in_use
@@ -453,7 +459,11 @@ def diff(app: QubesBase, config: QixosConfig, managed: dict[str, QubesVM]) -> Vm
     }
     for vm_name, (prop, inheritors) in global_defaults_being_removed(managed, to_delete).items():
         raise GlobalDefaultVmError(vm_name, prop, inheritors)
-    for vm_name, references in vms_still_referenced(managed, to_delete).items():
+    declared = {
+        name: conf.properties
+        for name, conf in _declared_vms(config.nube_families, config.standalone_nubes)
+    }
+    for vm_name, references in vms_still_referenced(managed, to_delete, declared).items():
         raise VmStillReferencedError(vm_name, references)
 
     changes = VmChanges(

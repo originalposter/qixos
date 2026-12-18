@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### apply deletes qubes that the config moves other qubes off
+Moving AppVMs to another family and removing their old one in the same config made every
+`apply` fail with "could not delete <template>, each still in use", until the AppVMs' templates
+were changed by hand. Moving a nube's `netvm` or `defaultDispvm` off a qube the same config
+removes was refused too. `apply` now moves them first and deletes after.
+
 ### Nubes can use sys-firewall as their netvm
 `apply` refused a nube with `netvm = "sys-firewall"`, saying the netvm could not be found,
 because the admin was allowed to see `sys-net` but not `sys-firewall`. A new install lets
