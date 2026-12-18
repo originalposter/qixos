@@ -2,6 +2,7 @@
   lib,
   git,
   nixos-rebuild,
+  util-linux,
   nix,
   python3Packages,
   qubes-core-admin-client ? null
@@ -32,10 +33,11 @@ let
     '';
     # git for all of them: qixos-rebuild finds a localFlake by its git root, qixos-switch
     # makes a local repo into a git repo for nix, and nix itself runs git for every git
-    # input the other two lock or build.
+    # input the other two lock or build. util-linux for the unshare qixos-switch runs
+    # root's locks under.
     postFixup = ''
       for prog in $out/bin/*; do
-        wrapProgram "$prog" --prefix PATH : ${lib.makeBinPath [ nixos-rebuild git ]}
+        wrapProgram "$prog" --prefix PATH : ${lib.makeBinPath [ nixos-rebuild git util-linux ]}
       done
     '';
   };

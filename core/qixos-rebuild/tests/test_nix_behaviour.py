@@ -15,7 +15,7 @@ import pytest
 from qixos_rebuild import relock as relock_module
 from qixos_rebuild import switch as admin_switch
 from qixos_rebuild.config import eval_config
-from qixos_rebuild.qrexec import lock_flakes, qixos_switch
+from qixos_rebuild.qrexec import lock_flakes, protocol, qixos_switch
 
 
 @pytest.fixture
@@ -155,8 +155,22 @@ def switch_family(tmp_path, monkeypatch):
             with tarfile.open(archive) as tar:
                 tar.extractall(var / "local-repos" / dir_name, filter="data")
             qixos_switch.make_git(var / "local-repos" / dir_name)
+        monkeypatch.setattr(qixos_switch, "APPVM_BUILD_CONFIG_DIR", var / "appvm-build-config")
         monkeypatch.setattr(qixos_switch, "run_build", lambda args, what, env: switch.built.append(args))
+        monkeypatch.setattr(qixos_switch, "build_appvm", lambda flake_dir, name, out_link, env: switch.built.append(["nix", "build", name]))
         monkeypatch.setattr(qixos_switch, "activate_template", lambda: None)
+
+        # The build sandbox has no systemd, so what would run in a unit runs here.
+        # test_appvm_builds checks which unit each command runs in.
+        def in_place_of_the_unit(properties, env, args, what):
+            own_pids = qixos_switch.OWN_PID_NAMESPACE
+            if args[:len(own_pids)] == own_pids:
+                args = args[len(own_pids):]
+            result = subprocess.run(args, env=env, capture_output=True)
+            if result.returncode != 0:
+                raise protocol.NixosRebuildError(f"{what} failed: {result.stderr.decode()}")
+            return result.stdout
+        monkeypatch.setattr(qixos_switch, "run_in_unit", in_place_of_the_unit)
 
         qixos_switch.build_and_switch(sent["blob"])
         return var / "flake"
@@ -219,11 +233,11 @@ def test_an_inline_family_switches_to_a_flake_nix_can_build_every_nube_from(nix,
 
 
 @pytest.mark.parametrize("uses_inputs", ["", "usesInputs = [ ];"])
-def test_a_template_starts_from_the_admins_lock_and_fetches_nothing_it_pins(nix, tmp_path, monkeypatch, switch_family, uses_inputs):
+def test_a_template_starts_from_the_admins_lock_and_keeps_its_pins(nix, tmp_path, monkeypatch, switch_family, uses_inputs):
     """relock makes a family's lock from a flake that has only the family's url inputs.
     The template's flake has more inputs: the realm config and a directory. The template
     must still take each url input from the lock as it is. So an input on a branch stays
-    where relock put it, and an input no nube uses is not fetched at all.
+    where relock put it, and an input no nube uses can be gone without failing the switch.
 
     The lock is made by the disposable's own code, run here in its place."""
     nixpkgs = repo(tmp_path / "nixpkgs", {"flake.nix": '{ outputs = _: { name = "the-family-nixpkgs"; }; }'})

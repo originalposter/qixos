@@ -25,6 +25,8 @@ def switch(monkeypatch, kills_before, kills_after):
     """Drive build_and_switch to a failed rebuild, then ask cause_of what it was, with the
     kernel's kill count known at the start of the switch and after it failed."""
     monkeypatch.setattr(qixos_switch.subprocess, "run", runner)
+    # The lock, which runs in a unit, succeeds.
+    monkeypatch.setattr(qixos_switch, "run_in_unit", lambda *args: b"")
     monkeypatch.setattr(qixos_switch, "oom_kills", lambda: kills_after)
     monkeypatch.setattr(qixos_switch, "disk_free", lambda: 1 << 40)
     with pytest.raises(NixosRebuildError) as failure:

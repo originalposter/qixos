@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+### AppVMs are built as a throwaway user
+A template now evaluates and builds each AppVM's config as a throwaway user that exists
+only for that AppVM's build, with no access to `/rw`, `/home`, `/usr/local`, qrexec, the
+system bus, or the template's X server. A bug in nix's evaluator that an AppVM's config
+sets off is no longer root on the template. Locks are still made by root, and the template
+copies every locked input into the store before its AppVMs build.
+
+- No lock a switch makes, on a template or a standalone, can read `/rw`, `/home` or
+  `/usr/local` any more, so a `path:` input naming one fails to lock.
+- nix's caches no longer carry over between AppVM builds.
+- Keeping the throwaway users off the X server needs a kernel with Landlock version 6 or
+  later (Linux 6.12), as the kernels Qubes gives its VMs have. A template that boots an
+  older kernel of its own builds no AppVM, and its switch.log says why.
+- A template whose `nix.settings.allowed-users` leaves out some users, as nixpkgs' hardened
+  profile does, builds no AppVM, since the throwaway users cannot reach the nix daemon.
+
 ### The realm config manages the admin, the seed template and the nix-dvm
 The template that new templates are cloned from is now called the seed template. The
 realm config has three new keys, all optional:

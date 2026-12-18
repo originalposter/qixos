@@ -300,7 +300,7 @@ def copy_capped(src: BinaryIO, dst: BinaryIO, cap: int):
             dst.flush()
             written += len(chunk)
             if written >= cap:
-                dst.write(b"\n[the rest of this disposable's output was dropped]\n")
+                dst.write(b"\n[the rest of this output was dropped]\n")
 
 
 def lock_in_disposable(tar: Path, flake_dir: str, worktree: Path, log: BinaryIO | None, inputs: list[str] | None = None) -> str | None:
