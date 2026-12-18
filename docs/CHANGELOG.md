@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Nubes use the keyboard layout set in Qubes
+A nube now types in the layout Qubes gives it, the qube's `keyboard_layout` property, as a
+stock Qubes VM does, and a change to that property applies while the nube runs. Before,
+every nube used `us` whatever the property said.
+
 ### AppVMs are built as a throwaway user
 A template now evaluates and builds each AppVM's config as a throwaway user that exists
 only for that AppVM's build, with no access to `/rw`, `/home`, `/usr/local`, qrexec, the

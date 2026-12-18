@@ -41,6 +41,7 @@
   xfconf,
   xprop,
   xinit,
+  setxkbmap,
   xsetroot,
   xorgserver,
   libXdamage,
@@ -192,6 +193,8 @@ resholve.mkDerivation rec {
     default = {
       scripts = [
         "lib/qubes/qubes-gui-agent-pre.sh"
+        # Started by qubes-keymap.desktop, see postResholve.
+        "lib/qubes/qubes-keymap.sh"
         "bin/qubes-run-xorg"
         "bin/qubes-session"
         "etc/X11/xinit/xinitrc.d/50guivm-windows-prefix.sh"
@@ -233,6 +236,7 @@ resholve.mkDerivation rec {
         xfconf
         xprop
         xinit
+        setxkbmap
         xsetroot
       ];
       keep = {
@@ -253,6 +257,19 @@ resholve.mkDerivation rec {
       ];
     };
   };
+
+  # systemd's xdg autostart generator makes no unit, and fails none, for an Exec that
+  # does not exist. postResholve runs on the resholved copy, so this $out is the
+  # rewritten script; installPhase's $out still calls /usr/bin/qubesdb-read.
+  #
+  # OnlyShowIn becomes an ExecCondition on XDG_CURRENT_DESKTOP, which qubes-session sets
+  # only after the NixOS session wrapper has started the autostart target, so it would
+  # skip the unit at every session start.
+  postResholve = ''
+    substituteInPlace "$out/etc/xdg/autostart/qubes-keymap.desktop" \
+      --replace-fail /usr/lib/qubes/qubes-keymap.sh "$out/lib/qubes/qubes-keymap.sh" \
+      --replace-fail 'OnlyShowIn=X-QUBES;' ""
+  '';
 
   postFixup = ''
     # set the qrexec service path and override PATH so that we can
