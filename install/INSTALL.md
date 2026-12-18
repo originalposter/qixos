@@ -331,10 +331,13 @@ admin.deviceclass.List + qixos-admin dom0 allow target=dom0
 admin.vm.List + qixos-admin dom0 allow
 admin.vm.tag.Get +created-by-qixos-admin qixos-admin dom0 allow target=dom0
 
-# Allow read access to some sys-net properties
+# Allow read access to some sys-net and sys-firewall properties, so nubes can use them as netvm
 admin.vm.List + qixos-admin sys-net allow
 admin.vm.tag.Get +created-by-qixos-admin qixos-admin sys-net allow target=dom0
 admin.vm.property.Get +provides_network qixos-admin sys-net allow target=dom0
+admin.vm.List + qixos-admin sys-firewall allow
+admin.vm.tag.Get +created-by-qixos-admin qixos-admin sys-firewall allow target=dom0
+admin.vm.property.Get +provides_network qixos-admin sys-firewall allow target=dom0
 
 # Allow Remove and List access to VMs managed by qixos
 admin.vm.Remove + qixos-admin @tag:created-by-qixos-admin allow target=dom0

@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### Nubes can use sys-firewall as their netvm
+`apply` refused a nube with `netvm = "sys-firewall"`, saying the netvm could not be found,
+because the admin was allowed to see `sys-net` but not `sys-firewall`. A new install lets
+the admin read the same three things of both. On an existing install, add these lines to
+`/etc/qubes/policy.d/55-<admin>.policy` in dom0:
+
+    admin.vm.List + <admin> sys-firewall allow
+    admin.vm.tag.Get +created-by-<admin> <admin> sys-firewall allow target=dom0
+    admin.vm.property.Get +provides_network <admin> sys-firewall allow target=dom0
+
 ### Nubes use the keyboard layout set in Qubes
 A nube now types in the layout Qubes gives it, the qube's `keyboard_layout` property, as a
 stock Qubes VM does, and a change to that property applies while the nube runs. Before,

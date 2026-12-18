@@ -93,10 +93,13 @@ admin.deviceclass.List + $QIXOS_ADMIN_NAME dom0 allow target=dom0
 admin.vm.List + $QIXOS_ADMIN_NAME dom0 allow
 admin.vm.tag.Get +created-by-$QIXOS_ADMIN_NAME $QIXOS_ADMIN_NAME dom0 allow target=dom0
 
-# Allow read access to some sys-net properties
+# Allow read access to some sys-net and sys-firewall properties, so nubes can use them as netvm
 admin.vm.List + $QIXOS_ADMIN_NAME sys-net allow
 admin.vm.tag.Get +created-by-$QIXOS_ADMIN_NAME $QIXOS_ADMIN_NAME sys-net allow target=dom0
 admin.vm.property.Get +provides_network $QIXOS_ADMIN_NAME sys-net allow target=dom0
+admin.vm.List + $QIXOS_ADMIN_NAME sys-firewall allow
+admin.vm.tag.Get +created-by-$QIXOS_ADMIN_NAME $QIXOS_ADMIN_NAME sys-firewall allow target=dom0
+admin.vm.property.Get +provides_network $QIXOS_ADMIN_NAME sys-firewall allow target=dom0
 
 # Allow Remove and List access to VMs managed by qixos
 admin.vm.Remove + $QIXOS_ADMIN_NAME @tag:created-by-$QIXOS_ADMIN_NAME allow target=dom0
