@@ -1,6 +1,8 @@
 import logging
 import subprocess
+import sys
 import tempfile
+import threading
 import os
 import hashlib
 
@@ -11,6 +13,7 @@ from qubesadmin.app import QubesBase
 from pathlib import Path
 from qixos_rebuild.qrexec.protocol import ProtocolJson, Flake, FlakeAndDir, InlineInput, InlineNubes, OomKillerError, AppVmBuildError, NetworkError, DiskFullError, VersionNotSupportedError, SWITCH_LOG_PATH
 from qixos_rebuild.qrexec import protocol
+from qixos_rebuild.qrexec.lock_flakes import LOG_CAP, copy_capped
 
 QREXEC_SERVICE = "qixos.Switch"
 REMOTE_SWITCH_ARGUMENT = "REMOTE"
@@ -146,7 +149,7 @@ def _archive_worktree(root: Path, out):
         subprocess.run(["git", "archive", "--format=tar", tree], cwd=root, env=env, stdout=out, check=True)
 
 
-def switch_protocol(tmpl_name: str, blob: ProtocolJson, tardirs: list[Path], local: bool = False):
+def switch_protocol(tmpl_name: str, blob: ProtocolJson, tardirs: list[Path], local: bool = False, print_log: bool = False):
     """Send a switch to tmpl_name's qixos.Switch and wait for its exit status.
 
     `local` is for the admin switching itself. Qubes refuses a qrexec call from a qube to
@@ -167,12 +170,21 @@ def switch_protocol(tmpl_name: str, blob: ProtocolJson, tardirs: list[Path], loc
     #
     # The cost is qrexec-client-vm's own messages, which go to the same stderr. The exit
     # status still separates the cases worth acting on, and FAILURES says what each means.
+    #
+    # With print_log, the service's stderr is copied to ours, escapes filtered by
+    # qrexec-client-vm and capped here. Nothing in qixos-rebuild acts on it. The admin's
+    # own switch has no qrexec-client-vm, so its text is not filtered, but it comes from
+    # the admin's own build.
     qrexec_proc = subprocess.Popen(
-        ["sudo", f"/etc/qubes-rpc/{QREXEC_SERVICE}"] if local else ["qrexec-client-vm", tmpl_name, f"{QREXEC_SERVICE}+"],
+        ["sudo", f"/etc/qubes-rpc/{QREXEC_SERVICE}"] if local else
+        ["qrexec-client-vm", *(["--filter-escape-chars-stderr"] if print_log else []), tmpl_name, f"{QREXEC_SERVICE}+"],
         stdin=subprocess.PIPE,
         stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL
+        stderr=subprocess.PIPE if print_log else subprocess.DEVNULL
     )
+    if print_log:
+        printer = threading.Thread(target=copy_capped, args=(qrexec_proc.stderr, sys.stderr.buffer, LOG_CAP))
+        printer.start()
     assert qrexec_proc.stdin is not None
     blob_bytes = blob.model_dump_json().encode("utf-8")
     blob_length = len(blob_bytes)
@@ -229,6 +241,8 @@ def switch_protocol(tmpl_name: str, blob: ProtocolJson, tardirs: list[Path], loc
 
     log.info(f"waiting for qixos.Switch to finish on [{tmpl_name}]...")
     exit_code = qrexec_proc.wait()
+    if print_log:
+        printer.join()
     if exit_code != 0:
         if exit_code == VersionNotSupportedError.ERROR_CODE and version > 0:
             raise QixosSwitchError(
@@ -311,7 +325,7 @@ def _tar_git_files(directory: Path, pathspecs: list[str]) -> Path:
 
 def _switch_inline(name: str, inputs: dict[str, FamilyInput], template_nube_expr: str, appvm_nube_exprs: dict[str, str], realm_output: str,
                    qixos_config_dir: Path, update_lockfile: bool, standalone: bool, template_uses_inputs: list[str] | None = None,
-                   local: bool = False):
+                   local: bool = False, print_log: bool = False):
     """Switch a family whose nubes are written in the realm config.
 
     Everything sent to the template lands in the family's store, which every nube of the
@@ -362,20 +376,20 @@ def _switch_inline(name: str, inputs: dict[str, FamilyInput], template_nube_expr
                                lock=lock if has_lock else None),
         )
         log.info("protocol_blob: %s", protocol_blob.model_dump_json(indent=2))
-        switch_protocol(name, protocol_blob, archived_paths, local)
+        switch_protocol(name, protocol_blob, archived_paths, local, print_log)
     finally:
         for archive_path in archived_paths:
             os.unlink(archive_path)
 
 
 def ping_standalone(standalone_name: str, standalone_config: StandaloneVMConfig, qixos_config_dir: Path, update_lockfile: bool, realm_output: str,
-                    nube_expr: str | None = None, local: bool = False):
+                    nube_expr: str | None = None, local: bool = False, print_log: bool = False):
     """Switch a standalone. `nube_expr` is where the realm config has its `nube` when that
     is not under standaloneNubes, and `local` is switch_protocol's."""
     log.info("ping standalone [%s]", standalone_name)
     if standalone_config.inline:
         _switch_inline(standalone_name, standalone_config.inputs, nube_expr or f'config.standaloneNubes."{standalone_name}".nube', {},
-                       realm_output, qixos_config_dir, update_lockfile, True, local=local)
+                       realm_output, qixos_config_dir, update_lockfile, True, local=local, print_log=print_log)
         return
     tar_dirs = []
     archived_paths = []
@@ -412,14 +426,14 @@ def ping_standalone(standalone_name: str, standalone_config: StandaloneVMConfig,
     )
 
     # Perform protocol
-    switch_protocol(standalone_name, protocol_blob, archived_paths, local)
+    switch_protocol(standalone_name, protocol_blob, archived_paths, local, print_log)
 
     for archive_path in archived_paths:
         os.unlink(archive_path)
 
 
 def ping_template(tmpl_name: str, family_config: NubeFamilyConfig, qixos_config_dir: Path, update_lockfile: bool, realm_output: str,
-                  template_nube_expr: str | None = None, appvm_nube_exprs: dict[str, str] = {}):
+                  template_nube_expr: str | None = None, appvm_nube_exprs: dict[str, str] = {}, print_log: bool = False):
     """Switch a template and build its AppVMs. `template_nube_expr` and `appvm_nube_exprs` are where
     the realm config has the `nube` of each, for the ones that are not under nubeFamilies.
 
@@ -430,7 +444,7 @@ def ping_template(tmpl_name: str, family_config: NubeFamilyConfig, qixos_config_
         family = f'{FAMILIES_EXPR}."{tmpl_name}"'
         _switch_inline(tmpl_name, family_config.inputs, template_nube_expr or f'{family}.template.nube',
                        {name: appvm_nube_exprs.get(name, f'{family}.appVms."{name}".nube') for name, nube in family_config.app_vms.items() if nube.configured},
-                       realm_output, qixos_config_dir, update_lockfile, False, family_config.template.uses_inputs)
+                       realm_output, qixos_config_dir, update_lockfile, False, family_config.template.uses_inputs, print_log=print_log)
         return
     tar_dirs = []
     archived_paths = []
@@ -499,7 +513,7 @@ def ping_template(tmpl_name: str, family_config: NubeFamilyConfig, qixos_config_
 
     # Perform protocol
     try:
-        switch_protocol(tmpl_name, protocol_blob, archived_paths)
+        switch_protocol(tmpl_name, protocol_blob, archived_paths, print_log=print_log)
     finally:
         # Also on failure, now that one family failing is not the end of the run.
         for archive_path in archived_paths:
@@ -516,7 +530,7 @@ def activate_admin():
         log.warning("could not activate the admin's new configuration (exit status %s). It takes effect when the admin restarts", result.returncode)
 
 
-def switch_templates(config: QixosConfig, app: QubesBase, flake_argument: str, only: list[str] | None = None, update_lockfile: bool = False):
+def switch_templates(config: QixosConfig, app: QubesBase, flake_argument: str, only: list[str] | None = None, update_lockfile: bool = False, print_log: bool = False):
     log.info("switch templates")
     _, realm_output = split_flake_argument(flake_argument)
     log.debug("config: %s", config)
@@ -554,12 +568,12 @@ def switch_templates(config: QixosConfig, app: QubesBase, flake_argument: str, o
             # As for a family: a full disk or no network costs only this standalone.
             try:
                 if name == admin:
-                    ping_standalone(name, standalone, qixos_config_dir, update_lockfile, realm_output, nube_expr="config.admin.nube", local=True)
+                    ping_standalone(name, standalone, qixos_config_dir, update_lockfile, realm_output, nube_expr="config.admin.nube", local=True, print_log=print_log)
                     # The admin keeps running, so nothing else would take the new configuration
                     # into use, its qixos-rebuild included.
                     activate_admin()
                 else:
-                    ping_standalone(name, standalone, qixos_config_dir, update_lockfile, realm_output)
+                    ping_standalone(name, standalone, qixos_config_dir, update_lockfile, realm_output, print_log=print_log)
             except (NetworkError, DiskFullError) as e:
                 log.error("%s", e)
                 not_switched.append(name)
@@ -577,7 +591,7 @@ def switch_templates(config: QixosConfig, app: QubesBase, flake_argument: str, o
             # can come after the template switched too, and shutting down a template that did
             # not switch costs nothing.
             try:
-                ping_template(name, family, qixos_config_dir, update_lockfile, realm_output, **exprs)
+                ping_template(name, family, qixos_config_dir, update_lockfile, realm_output, **exprs, print_log=print_log)
             except (AppVmBuildError, NetworkError, DiskFullError) as e:
                 log.error("%s", e)
                 not_switched.append(name)

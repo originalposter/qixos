@@ -30,13 +30,13 @@ def cmd_apply(args, app):
     config = eval_config(args.flake, app.local_name)
     apply(app, config, config.seed_template.name, args.flake)
     if not args.no_switch:
-        switch_templates(config, app, args.flake, update_lockfile=args.update)
+        switch_templates(config, app, args.flake, update_lockfile=args.update, print_log=args.print_from_templates)
 
 
 def cmd_switch(args, app):
     log.info("switch")
     config = eval_config(args.flake, app.local_name)
-    switch_templates(config, app, args.flake, only=args.only, update_lockfile=args.update)
+    switch_templates(config, app, args.flake, only=args.only, update_lockfile=args.update, print_log=args.print_from_templates)
 
 
 def cmd_relock(args, app):
@@ -129,6 +129,11 @@ def main():
         action="store_true",
         help="Update the generated lockfile in each template"
     )
+    p_apply.add_argument(
+        "--print-from-templates",
+        action="store_true",
+        help="Show what each template and standalone logs while it switches. It is text from qubes that build nube configs"
+    )
     p_apply.set_defaults(func=cmd_apply)
 
     p_switch = sub.add_parser("switch", help="Switch templates without applying VM config")
@@ -142,6 +147,11 @@ def main():
         "--update",
         action="store_true",
         help="Update the generated lockfile in each template"
+    )
+    p_switch.add_argument(
+        "--print-from-templates",
+        action="store_true",
+        help="Show what each template and standalone logs while it switches. It is text from qubes that build nube configs"
     )
     p_switch.set_defaults(func=cmd_switch)
 

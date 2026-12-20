@@ -138,10 +138,10 @@ _log = logging.getLogger("qixos.switch")
 
 
 def setup_logging():
-    """Send this script's output to the journal and to a file.
+    """Send this script's output to the journal, to a file and to stderr.
 
-    Not to stderr where it is unreadable since it is sent to the admin over qrexec
-    and the admin drops it.
+    stderr goes to the admin over qrexec. The admin drops it unless whoever runs
+    qixos-rebuild asked to see it, so the file is the account that is always there.
     """
     os.makedirs(os.path.dirname(SWITCH_LOG_PATH), exist_ok=True)
 
@@ -156,6 +156,7 @@ def setup_logging():
     _log.addFilter(SinceLast())
     _log.addHandler(journal)
     _log.addHandler(disk)
+    _log.addHandler(logging.StreamHandler(sys.stderr))
 
 
 def log(m):

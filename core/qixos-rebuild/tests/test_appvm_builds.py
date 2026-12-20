@@ -613,7 +613,7 @@ def test_only_its_own_part_of_the_realm_config_is_shipped_to_a_family(tmp_path, 
     (realm / "families/c/link.nix").symlink_to(tmp_path / ".gitignore")
     sent = {}
 
-    def capture(name, blob, archives, local):
+    def capture(name, blob, archives, local, print_log):
         for dir_name, archive in zip(blob.tar_dirs, archives):
             with tarfile.open(archive) as tar:
                 sent[dir_name] = sorted(n.removeprefix("./") for n in tar.getnames())

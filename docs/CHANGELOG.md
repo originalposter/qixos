@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Seeing a template's log from the admin
+`qixos-rebuild apply` and `switch` take `--print-from-templates`, which prints what each
+template and standalone logs while it switches. It is the same text as its
+`/var/qixos/switch.log`. Without the flag nothing a template writes is shown, as before.
+A template prints its log from its second switch on, once it runs the new `qixos.Switch`.
+
 ### apply deletes qubes that the config moves other qubes off
 Moving AppVMs to another family and removing their old one in the same config made every
 `apply` fail with "could not delete <template>, each still in use", until the AppVMs' templates

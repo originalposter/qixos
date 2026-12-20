@@ -37,6 +37,9 @@ The template writes the whole story to `/var/qixos/switch.log`. Read it from the
 qvm-run -p basic 'tail -50 /var/qixos/switch.log'
 ```
 
+Or pass `--print-from-templates` to `apply` or `switch` and the log is printed as the
+switch runs.
+
 The flakes the template generated are next to it. `/var/qixos/flake/` holds the template's,
 and for a family [written in the realm config](inline-nube-configs.md) that one flake holds
 every nube. A family built from flakes also has one per AppVM in
