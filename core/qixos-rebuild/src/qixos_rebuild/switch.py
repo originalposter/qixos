@@ -577,6 +577,7 @@ def switch_templates(config: QixosConfig, app: QubesBase, flake_argument: str, o
             except (NetworkError, DiskFullError) as e:
                 log.error("%s", e)
                 not_switched.append(name)
+                continue
             if name == admin:
                 continue
         else:
@@ -586,15 +587,16 @@ def switch_templates(config: QixosConfig, app: QubesBase, flake_argument: str, o
                     "template_nube_expr": "config.seedTemplate.nube",
                     "appvm_nube_exprs": {nix_dvm: "config.nixDvm.nube"},
                 }
-            # The template and the AppVMs that did build are good, so this family is shut
-            # down to commit them and the rest are still switched. A full disk or no network
-            # can come after the template switched too, and shutting down a template that did
-            # not switch costs nothing.
+            # An AppVM build error, no network or a full disk costs only this family, and the
+            # rest are still switched. After any failure the template is left running. Its
+            # shutdown is what commits its root, so until then every AppVM of the family boots
+            # what it had, those that did build included.
             try:
                 ping_template(name, family, qixos_config_dir, update_lockfile, realm_output, **exprs, print_log=print_log)
             except (AppVmBuildError, NetworkError, DiskFullError) as e:
                 log.error("%s", e)
                 not_switched.append(name)
+                continue
             except (QixosSwitchError, OomKillerError, LocalFlakeError) as e:
                 if name != seed:
                     raise
@@ -613,4 +615,4 @@ def switch_templates(config: QixosConfig, app: QubesBase, flake_argument: str, o
         raise seed_failure
 
     if not_switched:
-        raise QixosSwitchError(f"These did not finish switching: {', '.join(not_switched)}. Each one's failure is above, and its log is {SWITCH_LOG_PATH} on that template/standalone")
+        raise QixosSwitchError(f"These did not finish switching: {', '.join(not_switched)}. Each one's failure is above, and its log is {SWITCH_LOG_PATH} on that template/standalone. They are left running, and a template's AppVMs get what it did build once it is shut down")

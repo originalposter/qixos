@@ -26,8 +26,10 @@ A failed switch says much less. The template only sends back an exit code, which
 | 126 | dom0 refused the call, or could not start the template, usually for lack of memory. |
 | 127 | The template has no `qixos.Switch`, so it is not running QixOS. |
 
-An AppVM that fails to build keeps the system it last built, so code 18 costs only the
-AppVMs that failed. After an 18, 19 or 20, `qixos-rebuild` goes on to the next template or standalone.
+An AppVM that fails to build keeps the system it last built. After an 18, 19 or 20,
+`qixos-rebuild` goes on to the next template or standalone. After any failure the template is
+left running, and its AppVMs, those that did build included, get what it built once you shut
+it down.
 
 ## On the template
 

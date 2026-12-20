@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### A template whose switch fails is left running
+After an AppVM build error (18), a network error (19) or a full disk (20), `qixos-rebuild`
+now leaves the template running, as it did after every other failure. Its AppVMs, those
+that did build included, get what it built once you shut it down.
+
 ### Seeing a template's log from the admin
 `qixos-rebuild apply` and `switch` take `--print-from-templates`, which prints what each
 template and standalone logs while it switches. It is the same text as its
