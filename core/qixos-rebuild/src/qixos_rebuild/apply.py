@@ -266,12 +266,6 @@ def apply(app: QubesBase, config: QixosConfig, base_template: str, qixos_config_
     for standalone_name, standalone_config in vm_changes.standalonevms_to_create.items():
         create_standalone_vm(app, standalone_name, standalone_config, base_template)
 
-    delete_vms(app, [
-        *vm_changes.appvms_to_delete,
-        *vm_changes.templatevms_to_delete,
-        *vm_changes.standalonevms_to_delete,
-    ])
-
     # Recomputed rather than reusing vm_changes.reconcile_diff, which was calculated
     # before the creates above and therefore skips every VM this run made: those VMs are
     # not in `managed` yet, so their properties would only be applied by the next apply.
@@ -281,3 +275,11 @@ def apply(app: QubesBase, config: QixosConfig, base_template: str, qixos_config_
     reconcile_vms(app, state.calculate_reconcile_diffs(
         app, managed, config.nube_families, config.standalone_nubes,
     ))
+
+    # After the reconcile, which moves AppVMs off a template this run deletes. Qubes
+    # refuses to remove a template an AppVM still uses.
+    delete_vms(app, [
+        *vm_changes.appvms_to_delete,
+        *vm_changes.templatevms_to_delete,
+        *vm_changes.standalonevms_to_delete,
+    ])

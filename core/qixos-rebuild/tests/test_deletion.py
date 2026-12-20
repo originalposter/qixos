@@ -6,11 +6,13 @@ only the order is wrong, or just the end being pointed at, in which case the con
 wrong and nothing should be removed at all.
 """
 from types import SimpleNamespace
+from unittest.mock import MagicMock
 
 import pytest
 from qubesadmin.exc import QubesVMInUseError
 
 from qixos_rebuild import apply, state
+from qixos_rebuild.config import VmProperties
 from qixos_rebuild.errors import QubesError
 
 
@@ -43,7 +45,7 @@ def app_refusing(blocked_by):
 def test_a_dispvm_template_a_kept_qube_names_is_reported():
     managed = {"dvm": vm(), "user": vm(default_dispvm="dvm")}
 
-    assert state.vms_still_referenced(managed, {"dvm": managed["dvm"]}) == {
+    assert state.vms_still_referenced(managed, {"dvm": managed["dvm"]}, {}) == {
         "dvm": [("user", "default_dispvm")]
     }
 
@@ -52,16 +54,19 @@ def test_a_netvm_goes_through_the_same_check():
     """The property differs, the refusal from qubes does not."""
     managed = {"net": vm(), "user": vm(netvm="net")}
 
-    assert state.vms_still_referenced(managed, {"net": managed["net"]}) == {
+    assert state.vms_still_referenced(managed, {"net": managed["net"]}, {}) == {
         "net": [("user", "netvm")]
     }
+    # Unless the config moves it off, which the reconcile does before anything is deleted.
+    moved = {"user": VmProperties(label="red", netvm="sys-net")}
+    assert state.vms_still_referenced(managed, {"net": managed["net"]}, moved) == {}
 
 
 def test_removing_the_referrer_in_the_same_apply_is_fine():
     """The case that is only an ordering problem, not a configuration one."""
     managed = {"dvm": vm(), "user": vm(default_dispvm="dvm")}
 
-    assert state.vms_still_referenced(managed, managed) == {}
+    assert state.vms_still_referenced(managed, managed, {}) == {}
 
 
 def test_an_inherited_property_is_caught_as_a_default_not_as_a_reference():
@@ -74,7 +79,7 @@ def test_an_inherited_property_is_caught_as_a_default_not_as_a_reference():
     managed = {"dvm": vm(), "user": vm(default_dispvm="dvm", inherits=["default_dispvm"])}
     to_delete = {"dvm": managed["dvm"]}
 
-    assert state.vms_still_referenced(managed, to_delete) == {}
+    assert state.vms_still_referenced(managed, to_delete, {}) == {}
     assert state.global_defaults_being_removed(managed, to_delete) == {
         "dvm": ("default_dispvm", 1)
     }
@@ -120,6 +125,22 @@ def test_a_chain_of_references_unwinds():
     apply.delete_vms(app, ["a", "b", "c"])
 
     assert dict(app.domains) == {}
+
+
+def test_apply_reconciles_before_it_deletes(monkeypatch):
+    """The reconcile moves AppVMs off a template this apply deletes, and a kept qube off a
+    netvm or disposable template it deletes. Qubes refuses to remove one still in use."""
+    steps = []
+    monkeypatch.setattr(apply, "validate", lambda *args: None)
+    monkeypatch.setattr(apply, "get_managed_vms", lambda *args: {})
+    monkeypatch.setattr(state, "diff", lambda *args: MagicMock())
+    monkeypatch.setattr(state, "calculate_reconcile_diffs", lambda *args: None)
+    monkeypatch.setattr(apply, "reconcile_vms", lambda *args: steps.append("reconcile"))
+    monkeypatch.setattr(apply, "delete_vms", lambda *args: steps.append("delete"))
+
+    apply.apply(None, MagicMock(), "seed", "flake")
+
+    assert steps == ["reconcile", "delete"]
 
 
 def test_a_pass_that_deletes_nothing_is_an_error():
