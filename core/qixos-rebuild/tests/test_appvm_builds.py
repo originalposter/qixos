@@ -318,7 +318,7 @@ def test_an_appvm_no_longer_in_the_family_loses_its_closure(switch, dirs):
 # and the admin cannot tell which, so it carries on past them the same way.
 @pytest.mark.parametrize("status", [protocol.AppVmBuildError.ERROR_CODE, NETWORK, DISK_FULL])
 def test_the_admin_carries_on_past_a_family_whose_appvms_failed(monkeypatch, status):
-    """The template did switch, so it is shut down like any other and the rest still run."""
+    """The rest still run, and the template that failed is left running, as after any failure."""
     statuses = iter([status, 0])
     called = []
 
@@ -342,7 +342,7 @@ def test_the_admin_carries_on_past_a_family_whose_appvms_failed(monkeypatch, sta
         admin_switch.switch_templates(config, types.SimpleNamespace(domains=domains, local_name="qixos-admin"), "./realm#x")
 
     assert called == ["first", "second"]
-    assert shut_down == ["first", "second"]
+    assert shut_down == ["second"]
     assert "first" in str(raised.value)
 
 
@@ -613,7 +613,7 @@ def test_only_its_own_part_of_the_realm_config_is_shipped_to_a_family(tmp_path, 
     (realm / "families/c/link.nix").symlink_to(tmp_path / ".gitignore")
     sent = {}
 
-    def capture(name, blob, archives, local):
+    def capture(name, blob, archives, local, print_log):
         for dir_name, archive in zip(blob.tar_dirs, archives):
             with tarfile.open(archive) as tar:
                 sent[dir_name] = sorted(n.removeprefix("./") for n in tar.getnames())

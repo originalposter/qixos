@@ -138,7 +138,7 @@ def switch_family(tmp_path, monkeypatch):
     generated flake."""
     def switch(config, realm_dir):
         sent = {}
-        monkeypatch.setattr(admin_switch, "switch_protocol", lambda name, blob, archives, local: sent.update(
+        monkeypatch.setattr(admin_switch, "switch_protocol", lambda name, blob, archives, local, print_log: sent.update(
             blob=blob, archives={d: tmp_path / f"{d}.tar" for d in blob.tar_dirs},
             copies=[shutil.copy(a, tmp_path / f"{d}.tar") for d, a in zip(blob.tar_dirs, archives)]))
         admin_switch.ping_template("c", config.nube_families["c"], realm_dir, False, "qixosConfigurations.x")

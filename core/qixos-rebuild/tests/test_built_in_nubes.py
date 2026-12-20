@@ -175,7 +175,7 @@ def test_the_seed_template_switches_after_the_nubes_and_the_admin_last(switched)
     ]
     seed, admin = events[4][2], events[6][2]
     assert seed["template_nube_expr"] == "config.seedTemplate.nube"
-    assert admin == {"nube_expr": "config.admin.nube", "local": True}
+    assert admin == {"nube_expr": "config.admin.nube", "local": True, "print_log": False}
 
 
 def test_only_can_pick_the_seed_template_or_the_admin(switched):
@@ -215,7 +215,7 @@ def test_their_own_nubes_are_read_from_their_own_keys(switched):
 
     (_, _, seed), _ = switched(c)
 
-    assert seed == {"template_nube_expr": "config.seedTemplate.nube", "appvm_nube_exprs": {NIX_DVM: "config.nixDvm.nube"}}
+    assert seed == {"template_nube_expr": "config.seedTemplate.nube", "appvm_nube_exprs": {NIX_DVM: "config.nixDvm.nube"}, "print_log": False}
 
 
 def test_a_seed_template_without_a_config_is_neither_switched_nor_shut_down(switched):
@@ -226,7 +226,7 @@ def test_a_seed_template_without_a_config_is_neither_switched_nor_shut_down(swit
 def test_a_nix_dvm_without_a_config_is_not_among_the_appvms_built(monkeypatch):
     """It then has no closure of its own and runs the seed template's root."""
     sent = {}
-    monkeypatch.setattr(admin_switch, "switch_protocol", lambda name, blob, archives, local=False: sent.update(blob=blob))
+    monkeypatch.setattr(admin_switch, "switch_protocol", lambda name, blob, archives, local=False, print_log=False: sent.update(blob=blob))
     c = config(seedTemplate=FLAKE)
 
     admin_switch.ping_template(SEED, c.nube_families[SEED], ".", False, "qixosConfigurations.x")

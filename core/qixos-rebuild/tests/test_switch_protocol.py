@@ -14,12 +14,15 @@ import io
 import json
 import logging
 import subprocess
+import sys
+import types
 
 import pytest
 
 from qixos_rebuild.errors import QixosSwitchError
 from qixos_rebuild.qrexec import protocol
 from qixos_rebuild.qrexec.protocol import Flake, ProtocolJson, SWITCH_LOG_PATH
+from qixos_rebuild.qrexec.lock_flakes import LOG_CAP
 from qixos_rebuild.switch import switch_protocol
 
 BLOB = ProtocolJson(
@@ -103,6 +106,22 @@ def test_both_service_streams_are_closed(qrexec):
             f"the template's {stream} is inherited, so whatever it writes there lands on "
             "the admin's terminal"
         )
+
+
+def test_a_templates_log_is_printed_filtered_and_capped_when_asked(qrexec, monkeypatch):
+    fake = qrexec()
+    fake.handle.stderr = io.BytesIO(b"x" * (LOG_CAP + 1000))
+    printed = io.BytesIO()
+    monkeypatch.setattr(sys, "stderr", types.SimpleNamespace(buffer=printed))
+
+    switch_protocol("test-template", BLOB, [], print_log=True)
+
+    # What a template writes is text from a qube that builds configs the admin does not
+    # trust, so it must not reach a terminal with its escape sequences.
+    assert fake.args == ["qrexec-client-vm", "--filter-escape-chars-stderr", "test-template", "qixos.Switch+"]
+    assert fake.kwargs.get("stdout") is subprocess.DEVNULL
+    assert printed.getvalue().startswith(b"x" * LOG_CAP)
+    assert len(printed.getvalue()) < LOG_CAP + 1000
 
 
 def test_nothing_but_the_exit_status_is_read(qrexec):
