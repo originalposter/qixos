@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### AppVM builds can fetch git sources again
+Since AppVM builds run unprivileged, a template could not fetch a git source missing from
+the binary cache for an AppVM, and its switch failed with "Could not resolve host". A
+template has the fix once it has booted its new configuration. If the first switch after
+this update still fails that way, shut the template down and switch again.
+
 ### A template whose switch fails is left running
 After an AppVM build error (18), a network error (19) or a full disk (20), `qixos-rebuild`
 now leaves the template running, as it did after every other failure. Its AppVMs, those
