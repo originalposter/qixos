@@ -169,7 +169,7 @@ def switch_family(tmp_path, monkeypatch):
             result = subprocess.run(args, env=env, capture_output=True)
             if result.returncode != 0:
                 raise protocol.NixosRebuildError(f"{what} failed: {result.stderr.decode()}")
-            return result.stdout
+            return result.stdout, result.stderr
         monkeypatch.setattr(qixos_switch, "run_in_unit", in_place_of_the_unit)
 
         qixos_switch.build_and_switch(sent["blob"])

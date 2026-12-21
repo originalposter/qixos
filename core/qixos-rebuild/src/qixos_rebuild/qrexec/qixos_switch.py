@@ -716,8 +716,9 @@ def lock_args(flake_dir, update_lockfile: bool, always: list[str] = []) -> list[
     return ["nix", "flake", "lock", "--allow-dirty-locks", str(flake_dir)]
 
 
-def run_in_unit(properties: list[str], env: dict, args: list[str], what: str) -> bytes:
-    """Run args in a transient systemd unit with these properties and return its stdout.
+def run_in_unit(properties: list[str], env: dict, args: list[str], what: str) -> tuple[bytes, bytes]:
+    """Run args in a transient systemd unit with these properties and return its stdout
+    and the end of its stderr. When the unit fails, its stderr is in the error instead.
 
     What the unit prints may be an AppVM's choice, so at most MAX_LOCK_BYTES of stdout and
     LOG_CAP of stderr are kept, and the rest is read and dropped. Kept whole, a unit printing
@@ -743,7 +744,7 @@ def run_in_unit(properties: list[str], env: dict, args: list[str], what: str) ->
         reader.join()
     if proc.wait() != 0:
         raise NixosRebuildError(f"{what} failed: {err.decode(errors='replace')}")
-    return out.getvalue()
+    return out.getvalue(), bytes(err)
 
 
 def keep_tail(src, kept: bytearray, cap: int):
@@ -755,8 +756,14 @@ def keep_tail(src, kept: bytearray, cap: int):
 
 def run_as_root(args: list[str], env: dict | None, what: str) -> bytes:
     """Run a nix command that fetches, as root, with the private volume hidden, and return
-    its stdout. See ROOT_LOCK_UNIT. `env` is download_env's, which is None for a standalone."""
-    return run_in_unit(ROOT_LOCK_UNIT, dict(os.environ) if env is None else env, [*OWN_PID_NAMESPACE, *args], what)
+    its stdout. What it printed on stderr goes to the log even when it succeeds. See
+    ROOT_LOCK_UNIT. `env` is download_env's, which is None for a standalone."""
+    out, err = run_in_unit(ROOT_LOCK_UNIT, dict(os.environ) if env is None else env, [*OWN_PID_NAMESPACE, *args], what)
+    # nix only warns here, and exits 0, when it falls back to a cached input after a
+    # failed fetch.
+    if err:
+        log(f"{what} printed:\n{err.decode(errors='replace').rstrip()}")
+    return out
 
 
 def lock_flake(flake_dir, update_lockfile: bool, always: list[str] = [], env: dict | None = None):
@@ -821,7 +828,7 @@ def build_appvm(flake_dir, name: str, out_link: Path, env: dict):
     boot, at a closure of its own choosing.
     """
     what = f"the build of AppVM [{name}]"
-    printed = run_in_unit(APPVM_UNIT, env, appvm_command([
+    printed, _ = run_in_unit(APPVM_UNIT, env, appvm_command([
         "nix", "build", f'{flake_dir}#nixosConfigurations."{name}".config.system.build.toplevel',
         # A unit resolving a missing input itself would build on a pin its template lacks.
         "--no-link", "--print-out-paths", "--no-update-lock-file",

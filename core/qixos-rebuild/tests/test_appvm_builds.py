@@ -744,7 +744,7 @@ def test_a_unit_is_heard_only_up_to_its_caps(monkeypatch):
         script = f"import sys; sys.stdout.write('o' * 100000); sys.stderr.write('e' * 100000 + 'the end'); sys.exit({exit_code})"
         return qixos_switch.run_in_unit([], {}, [sys.executable, "-c", script], "the unit")
 
-    assert len(unit(0)) < 1000
+    assert all(len(stream) < 1000 for stream in unit(0))
     with pytest.raises(qixos_switch.NixosRebuildError) as failed:
         unit(1)
     assert str(failed.value).endswith("the end") and len(str(failed.value)) < 1000
