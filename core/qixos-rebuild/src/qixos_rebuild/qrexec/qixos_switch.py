@@ -116,7 +116,27 @@ APPVM_BUILD_CONFIG_DIR = Path("/var/qixos/appvm-build-config")
 # A PID namespace of its own, since `path:/proc/1/root/rw/...` would resolve in PID 1's
 # mount namespace, where /rw is visible. A /dev of its own, since `file+file:///dev/xvdb`
 # would read the whole volume through its block device.
-ROOT_LOCK_UNIT = ["InaccessiblePaths=-/rw -/home -/usr/local", "PrivateDevices=yes"]
+#
+# The five Xen devices are the ones qrexec-client-vm needs, all of them, for a lock to
+# fetch from a config vault. Without them nix keeps a vault input it has cached, says so
+# only in a warning, and the family builds an old tree.
+#
+# They let root in the unit make hypercalls as this qube and the qrexec calls dom0 allows
+# it, as root outside can. Any input a lock reaches can name such a call, an AppVM's own
+# flake's included, so whatever dom0 lets a template read, any nube of its family can
+# have copied into the store. None is a block device, and gntdev stays out.
+ROOT_LOCK_UNIT = [
+    "InaccessiblePaths=-/rw -/home -/usr/local",
+    "PrivateDevices=yes",
+    # "-": a qube lacking one of them still locks what needs no qrexec call.
+    "BindPaths=-/dev/xen/evtchn -/dev/xen/gntalloc -/dev/xen/xenbus -/dev/xen/privcmd -/dev/xen/hypercall",
+    # PrivateDevices also closes the unit's device policy to the devices it puts in /dev.
+    "DeviceAllow=/dev/xen/evtchn rw",
+    "DeviceAllow=/dev/xen/gntalloc rw",
+    "DeviceAllow=/dev/xen/xenbus rw",
+    "DeviceAllow=/dev/xen/privcmd rw",
+    "DeviceAllow=/dev/xen/hypercall rw",
+]
 OWN_PID_NAMESPACE = ["unshare", "--pid", "--fork", "--mount-proc"]
 
 # A path the store holds, and nothing nix would read as a flake reference or installable.
