@@ -28,8 +28,8 @@ git init
       nubeFamilies.basic = {
         inputs = {
           nixpkgs = "nixpkgs/nixos-26.11";
-          qixCore = "git+https://github.com/originalposter/qixos?ref=unstable";
-          community = "git+https://github.com/originalposter/qixos-community?ref=unstable&dir=users/op";
+          qixCore = "git+https://github.com/originalposter/qixos?ref=refs/tags/v0.3.0";
+          community = "git+https://github.com/originalposter/qixos-community?ref=refs/tags/v0.3.0&dir=users/op";
         };
 
         template = {

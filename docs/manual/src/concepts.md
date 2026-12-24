@@ -45,7 +45,7 @@ A **realm config** with one template family:
       nubeFamilies.basic = {
         inputs = {
           nixpkgs = "nixpkgs/nixos-26.11";
-          qixCore = "git+https://github.com/originalposter/qixos?ref=unstable";
+          qixCore = "git+https://github.com/originalposter/qixos?ref=refs/tags/v0.3.0";
         };
 
         template = {
@@ -152,7 +152,7 @@ The `browser` nube config from above, as a flake of its own:
 
 ```nix
 {
-  inputs.qixCore.url = "git+https://github.com/originalposter/qixos?ref=unstable";
+  inputs.qixCore.url = "git+https://github.com/originalposter/qixos?ref=refs/tags/v0.3.0";
 
   outputs = { qixCore, ... }: {
     qixosAppConfigurations.default = qixCore.lib.mkNubeApp {

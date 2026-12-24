@@ -15,7 +15,7 @@ set -eu
 
 # The current version of the qixos core and qixos-community repos.
 # This is the name of the tag that will be used.
-CURRENT_VERSION="v0.2.0"
+CURRENT_VERSION="v0.3.0"
 
 # Directory where STEP_X_COMPLETE files are stored
 COMPLETED_INSTALL_STEPS_DIR="/var/lib/qixos-install"

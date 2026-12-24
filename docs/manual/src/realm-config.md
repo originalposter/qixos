@@ -9,8 +9,8 @@ qixosConfigurations.mine = {
   nubeFamilies.basic = {
     inputs = {
       nixpkgs = "nixpkgs/nixos-26.11";
-      qixCore = "git+https://github.com/originalposter/qixos?ref=unstable";
-      community = "git+https://github.com/originalposter/qixos-community?ref=unstable&dir=users/op";
+      qixCore = "git+https://github.com/originalposter/qixos?ref=refs/tags/v0.3.0";
+      community = "git+https://github.com/originalposter/qixos-community?ref=refs/tags/v0.3.0&dir=users/op";
     };
 
     template = {
@@ -37,7 +37,7 @@ qixosConfigurations.mine = {
   standaloneNubes.builder = {
     inputs = {
       nixpkgs = "nixpkgs/nixos-26.11";
-      qixCore = "git+https://github.com/originalposter/qixos?ref=unstable";
+      qixCore = "git+https://github.com/originalposter/qixos?ref=refs/tags/v0.3.0";
     };
     properties.label = "gray";
     nube = i: { modules = [ ]; };
@@ -107,8 +107,8 @@ in the realm config, and all three keys can be left out.
 seedTemplate = {
   inputs = {
     nixpkgs = "nixpkgs/nixos-26.11";
-    qixCore = "git+https://github.com/originalposter/qixos?ref=unstable";
-    community = "git+https://github.com/originalposter/qixos-community?ref=unstable&dir=users/op";
+    qixCore = "git+https://github.com/originalposter/qixos?ref=refs/tags/v0.3.0";
+    community = "git+https://github.com/originalposter/qixos-community?ref=refs/tags/v0.3.0&dir=users/op";
   };
   nube = i: { modules = [ i.community.nixosModules.modules.profiles.basic-template ]; };
 };
@@ -123,8 +123,8 @@ admin = {
   properties.label = "black";
   inputs = {
     nixpkgs = "nixpkgs/nixos-26.11";
-    qixCore = "git+https://github.com/originalposter/qixos?ref=unstable";
-    community = "git+https://github.com/originalposter/qixos-community?ref=unstable&dir=users/op";
+    qixCore = "git+https://github.com/originalposter/qixos?ref=refs/tags/v0.3.0";
+    community = "git+https://github.com/originalposter/qixos-community?ref=refs/tags/v0.3.0&dir=users/op";
   };
   nube = i: {
     modules = [ i.community.nixosModules.modules.environments.qixos-admin ];
@@ -158,7 +158,7 @@ use `nube` or none of them do.
 appVms.browser = {
   properties.label = "red";
   remoteFlake = {
-    url = "git+https://github.com/originalposter/qixos-community?ref=unstable&dir=users/op/nubes/appvms/browser";
+    url = "git+https://github.com/originalposter/qixos-community?ref=refs/tags/v0.3.0&dir=users/op/nubes/appvms/browser";
     output = "qixosAppConfigurations.default";
   };
 };

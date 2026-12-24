@@ -6,7 +6,7 @@
     # input here means every install gets a different system, and core's default branch
     # rather than the release. No lock ships beside it: a lock names a rev of the commit
     # that contains it, and the tag below pins core on its own.
-    qubes-nixos-template.url = "git+https://github.com/originalposter/qixos?ref=refs/tags/v0.2.0";
+    qubes-nixos-template.url = "git+https://github.com/originalposter/qixos?ref=refs/tags/v0.3.0";
 
     # Core's nixpkgs, not one of our own. Core's modules are only checked against the
     # release it pins, so the template built from them should use that same nixpkgs.

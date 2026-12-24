@@ -41,7 +41,7 @@ By hand takes longer, and you read every line before it goes into dom0. The part
 closely are the two policies: the temporary one in step 5 and the admin's in step 12.
 [The qrexec policy](qrexec-policy.md) explains what the admin's allows.
 
-The install fetches from GitHub at the `v0.2.0` tag: the template build from qixos, and the
+The install fetches from GitHub at the `v0.3.0` tag: the template build from qixos, and the
 admin's config from the author's directory in qixos-community. Those are what you are
 trusting besides the script.
 

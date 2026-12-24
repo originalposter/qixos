@@ -21,7 +21,7 @@ let
     # pyproject.toml. Nixpkgs looks the installed metadata up by pname, and a mismatch
     # fails the build with PackageNotFoundError rather than with anything naming pname.
     pname = "qixos-rebuild";
-    version = "0.1.0";
+    version = "0.3.0";
     src = ./.;
     propagatedBuildInputs = [ python3Packages.pydantic ] ++ extraDeps;
     pyproject = true;
