@@ -50,7 +50,7 @@ appVms.config-vault = {
     netvm = "none";
   };
   remoteFlake = {
-    url = "git+https://github.com/originalposter/qixos-community?ref=unstable&dir=users/op/nubes/appvms/config-vault";
+    url = "git+https://github.com/originalposter/qixos-community?ref=refs/tags/v0.3.0&dir=users/op/nubes/appvms/config-vault";
     output = "qixosAppConfigurations.default";
   };
 };

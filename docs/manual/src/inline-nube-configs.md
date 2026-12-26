@@ -8,8 +8,8 @@ nube gets a `nube` function that takes those inputs and returns its modules.
 nubeFamilies.general = {
   inputs = {
     nixpkgs = "nixpkgs/nixos-unstable";
-    qixCore = "git+https://github.com/originalposter/qixos?ref=unstable";
-    community = "git+https://github.com/originalposter/qixos-community?ref=unstable&dir=users/op";
+    qixCore = "git+https://github.com/originalposter/qixos?ref=refs/tags/v0.3.0";
+    community = "git+https://github.com/originalposter/qixos-community?ref=refs/tags/v0.3.0&dir=users/op";
     notes = { url = "git+ssh://config-vault.qube/notes?ref=refs/qixos/live"; flake = false; };
   };
   template = {

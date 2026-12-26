@@ -1,17 +1,6 @@
 # Changelog
 
-## Unreleased
-
-### AppVM builds can fetch git sources again
-Since AppVM builds run unprivileged, a template could not fetch a git source missing from
-the binary cache for an AppVM, and its switch failed with "Could not resolve host". A
-template has the fix once it has booted its new configuration. If the first switch after
-this update still fails that way, shut the template down and switch again.
-
-### A template whose switch fails is left running
-After an AppVM build error (18), a network error (19) or a full disk (20), `qixos-rebuild`
-now leaves the template running, as it did after every other failure. Its AppVMs, those
-that did build included, get what it built once you shut it down.
+## v0.3.0
 
 ### Seeing a template's log from the admin
 `qixos-rebuild apply` and `switch` take `--print-from-templates`, which prints what each
@@ -121,9 +110,7 @@ a family, not a cluster, and the outer config is the realm config. In the realm 
 `nubeFamilies` is the new name of `nubeClusters`.
 
 - `nubeClusters` still works.
-- An inline family's own file is read from `families/<template name>.nix`. If you kept one
-  in `clusters/`, move it.
-- An inline family can no longer name an input `realm`.
+- An inline family cannot name an input "realm".
 
 ### A failed switch says what went wrong
 `qixos-rebuild` now follows a failed switch's exit status with what it means and what to
@@ -149,8 +136,6 @@ has an example and the rules for versions, local directories and config vaults.
   in `families/<template name>.nix` to keep it from the others.
 - A template takes an inline family only after it has switched once to this release
   from a flake. New inline families need a base template on this release.
-- The generated flake moved from `/var/qixos/template-flake` to `/var/qixos/flake`. The
-  old directory stays until you delete it.
 
 ### A lock for an inline family's inputs
 `qixos-rebuild relock` now locks the url inputs of each family written in the realm
@@ -167,15 +152,13 @@ nube configs in the realm config has the details.
   succeeds and builds from the template's own lock, so move `qixCore` there once with
   `switch --update`. A family cloned from an older base template needs the same.
 - `relock --input` needs the lock nube to run this release.
-- `relock` no longer prints what its disposables print, for localFlakes as well. Pass
-  `--print-from-disposable` to see it, for example when a relock fails.
 - A family with a lock goes back to the lock on the switch after a `switch --update`.
   Use `relock` to move its inputs.
 
 ### Qubes agents updated to the Qubes 4.3 release
 The Qubes packages in every nube now match a Qubes 4.3 dom0.
 
-- **Migration:** update the nubes first by updating the each templates `flake.lock` and running
+- **Migration:** update the nubes first by updating each template's `flake.lock` and running
   `qixos-rebuild apply`, then `nixos-rebuild` the admin and reboot it.
 
 ### Core no longer refuses a nixpkgs release
@@ -202,7 +185,7 @@ gives it, so the initrd was never used and is no longer built.
 ### `qixos-rebuild relock` re-locks localFlakes and the flakes a config vault serves
 `qixos-rebuild --flake <outer config> relock` bumps the `flake.lock` of every nube built
 from a `localFlake` or from a config vault's `refs/qixos/live` (qixos-community's
-`blueprints.config-vault`), and `switch --update` or `apply --update` then builds them.
+`features.config-vault`), and `switch --update` or `apply --update` then builds them.
 Neither the admin nor the vault runs nix on an inner config: each flake goes to a
 disposable of its own over `qixos.LockFlakes`, which every nube now has, and the lock it
 sends back is checked and written into the admin's checkout or the vault's worktree. The
@@ -280,8 +263,9 @@ builds the template, activates it, and then builds the AppVMs one after another.
   the whole cluster at once, so a `memory` raised to get a large cluster through a switch
   can likely come down.
 - **One AppVM failing no longer fails its cluster.** The template and the AppVMs that did
-  build are switched as usual. The one that failed keeps the configuration it last built
-  successfully, and unless an AppVM build was killed for memory, `qixos-rebuild` carries on
+  build are switched. A failed switch leaves the template running, so those AppVMs get
+  their new configuration once you shut it down. The one that failed keeps the
+  configuration it last built successfully, and unless an AppVM build was killed for memory, `qixos-rebuild` carries on
   with the remaining clusters and then exits non-zero, naming the template whose
   `/var/qixos/switch.log` says which AppVM it was.
   The switch exits with 18 in this case.
@@ -289,8 +273,8 @@ builds the template, activates it, and then builds the AppVMs one after another.
   module provides for fetching, split-ssh for a private repo for instance, is running by
   the time the AppVMs are fetched. If the new configuration cannot be activated without a
   reboot the AppVMs are built anyway, and one that needed it fails by itself.
-- The template's generated flake is now `/var/qixos/template-flake/flake.nix` and describes
-  the template alone, no longer `/var/qixos/current-flake/flake.nix`. Each AppVM has a
+- The template's generated flake is now `/var/qixos/flake/flake.nix`, no longer
+  `/var/qixos/current-flake/flake.nix`. Each AppVM has a
   generated flake of its own at `/var/qixos/appvm-flakes/<name>/flake.nix`, which builds it
   against the same `nixpkgs` and `qixCore` the template was built from.
 - An AppVM's configuration is found at `/var/qixos/activation/<name>/nixos` rather than
@@ -314,9 +298,6 @@ fault for any qube using a nube as its updates proxy. Both now work.
 
 A switch to this version fixes it, for an AppVM once it has rebooted. Calls into a nube
 still need their own line in dom0's qrexec policy, as before.
-
-### The qrexec agent is updated to 4.2.25
-Every nube's qrexec agent moves from 4.2.21 to 4.2.25, on the same Qubes 4.2 branch.
 
 ### Bug fixes
 - **A nube stays reachable after a process is killed for memory.** When the kernel

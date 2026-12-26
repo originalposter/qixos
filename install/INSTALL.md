@@ -24,7 +24,7 @@ qvm-run -p <name of vm containing install.sh> "cat /home/user/path/to/install.sh
 ```
 
 ### Verifying the integrity of the installation script
-You should check that the `sha256 sum` of the file is `5f99bae1a19168352590aff359c9d8415577084d347be023d8a880a0c0058846` you may do this by running in dom0:
+You should check that the `sha256 sum` of the file is `11e19b52cd1094bbc3643d742fb65c9c44e341985b88780f8033f4638dee7789` you may do this by running in dom0:
 ```
 sha256sum dom0_qixos_install.sh
 ```
@@ -34,15 +34,15 @@ Below is a signature that this is indeed the hash. The public key can be found i
 -----BEGIN PGP SIGNED MESSAGE-----
 Hash: SHA512
 
-$ sha256sum install/install.sh
-5f99bae1a19168352590aff359c9d8415577084d347be023d8a880a0c0058846
+sha256sum install.sh
+11e19b52cd1094bbc3643d742fb65c9c44e341985b88780f8033f4638dee7789
 
 -----BEGIN PGP SIGNATURE-----
 
-iHUEARYKAB0WIQS2DjPZNFBL6NulmcAoyV0EvVdp8QUCarzibgAKCRAoyV0EvVdp
-8bpyAQDp0qa15i+Dohmpx6GCADegb8NQdKYU73gcgB8sse5EbQD/eW+dYWeFIcNv
-2kCUFl07pAgpTfDkqoTS4nc3qmyKBwY=
-=xtUo
+iHUEARYKAB0WIQS2DjPZNFBL6NulmcAoyV0EvVdp8QUCay/6MAAKCRAoyV0EvVdp
+8SgKAQCAobb1TO0Ct9hZ9Gt/c2/L96SnCI5jLExRtB3sT+CkrwEA1p1hWo4hWnzw
+jYk8VKxbsmzNvUtIwBcBQisvox+TDQc=
+=Dsox
 -----END PGP SIGNATURE-----
 ```
 
@@ -54,7 +54,7 @@ If you run the script another time it will skip all steps for which it finds suc
 
 The script starts by setting some configurable bash variables. You can change these to various values if you
 know what you are doing.
-- `CURRENT_VERSION` (`v0.2.0`): the tag of qixos and qixos-community the install fetches.
+- `CURRENT_VERSION` (`v0.3.0`): the tag of qixos and qixos-community the install fetches.
 - `COMPLETED_INSTALL_STEPS_DIR` (`/var/lib/qixos-install`): where finished steps are recorded.
 - `NIX_BUILD_QUBE_NAME` and `NIX_INSTALL_QUBE_NAME` (`temporary-qixos-nix-build`, `temporary-qixos-nix-install`):
 the two temporary qubes.
@@ -102,7 +102,7 @@ sh <(curl --proto '=https' --tlsv1.2 -L https://nixos.org/nix/install) --no-daem
 . /home/user/.nix-profile/etc/profile.d/nix.sh
 export NIX_CONFIG='experimental-features = nix-command flakes'
 nix shell nixpkgs#git
-nix --option system-features 'kvm benchmark big-parallel nixos-test' build --no-write-lock-file 'git+https://github.com/originalposter/qixos?ref=refs/tags/v0.2.0&dir=install/build-nix-template'#rpm
+nix --option system-features 'kvm benchmark big-parallel nixos-test' build --no-write-lock-file 'git+https://github.com/originalposter/qixos?ref=refs/tags/v0.3.0&dir=install/build-nix-template'#rpm
 ```
 
 ### Step 3
@@ -254,7 +254,7 @@ I'll illustrate with my own.
 Inside `qixos-admin-seed-template`:
 ```
 sudo su
-nixos-rebuild boot --flake "git+https://github.com/originalposter/qixos-community?ref=refs/tags/v0.2.0&dir=users/op/nubes/standalones/qixos-admin"#default
+nixos-rebuild boot --flake "git+https://github.com/originalposter/qixos-community?ref=refs/tags/v0.3.0&dir=users/op/nubes/standalones/qixos-admin"#default
 nix-collect-garbage
 ```
 
